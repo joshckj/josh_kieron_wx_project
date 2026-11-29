@@ -24,8 +24,7 @@ data:
 
 # -----------------------------------------------------------------------------
 # features: which columns the models use
-# NOTE: draft values taken from the EDA (eda.ipynb). The group should confirm
-# these before the cleaning and modelling code starts reading them.
+# Values come from the EDA (eda.ipynb, Steps 4 and 5).
 # -----------------------------------------------------------------------------
 features:
   target: maintenance_required               # what we predict (0 = no, 1 = yes)
@@ -39,8 +38,8 @@ features:
     - pressure
     - energy_consumption
 
-  # Derived columns that leak the answer (EDA Step 8), so they are never used
-  # as model inputs.
+  # Derived columns that determine the target exactly (EDA Step 4.6), so they
+  # are never used as model inputs.
   exclude_leakage:
     - failure_type
     - machine_status
@@ -48,8 +47,9 @@ features:
     - predicted_remaining_life
     - downtime_risk
 
-  # Cut-offs found in the EDA (Step 7): at or above these values every row
-  # needed maintenance. Used to build the threshold features for linear models.
+  # Cut-offs found in the EDA (Step 4.3): at or above these values 99.9% of the
+  # readings need maintenance. The flags use ">=" (at or above), the same as the
+  # EDA. They give Logistic Regression the jump that it cannot find on its own.
   thresholds:
     temperature: 90                          # degrees C
     vibration: 80                            # mm/s (absolute value)
@@ -84,7 +84,7 @@ feature_engineering:
 transformation:
   imputer_strategy: median                   # "mean", "median", or "most_frequent"
   add_missing_indicator: false               # add binary missingness indicator columns
-  scaler: standard                           # "standard", "minmax", "robust", or "none"
+  scaler: standard                           # "standard", "minmax", "robust", or "none". Only Logistic Regression uses it: the tree models set scaler_override = "none" in their class (EDA Step 5.3)
   encode_machine_id: false                   # true = one-hot encode machine_id; false = drop it
 
 # -----------------------------------------------------------------------------
@@ -109,6 +109,14 @@ models:
       learning_rate: [0.03, 0.1, 0.3]
       max_iter: [100, 200, 400]
       max_depth: [3, 6, 10]
+
+# -----------------------------------------------------------------------------
+# evaluation: metrics on the test split (used by evaluation/evaluate.py)
+# -----------------------------------------------------------------------------
+evaluation:
+  threshold: 0.5                             # probability at or above which a reading is predicted as "maintenance required"
+  permutation_repeats: 5                     # how many times each feature is shuffled for the importance
+  permutation_scoring: average_precision     # score used to measure the drop in permutation importance
 
 logging:
   level: INFO
