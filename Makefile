@@ -7,7 +7,7 @@ IMAGE_NAME = egt309_dev
 .PHONY: help dev build-dev run-dev
 
 help:
-	@echo make dev        - build the development image and start JupyterLab
+	@echo make full-dev        - build the development image and start JupyterLab
 	@echo make build-dev  - only build the development image
 	@echo make run-dev    - only start JupyterLab, the image must already be built
 
