@@ -110,6 +110,16 @@ models:
       max_iter: [100, 200, 400]
       max_depth: [3, 6, 10]
 
+  logistic_regression:                       # models/logistic_regression.py
+    params:
+      C: 1.0
+      max_iter: 1000
+      class_weight: balanced
+      solver: lbfgs
+    param_grid:
+      C: [0.01, 0.1, 1.0, 10.0]
+      solver: [lbfgs, liblinear]
+
 # -----------------------------------------------------------------------------
 # evaluation: metrics on the test split (used by evaluation/evaluate.py)
 # -----------------------------------------------------------------------------
