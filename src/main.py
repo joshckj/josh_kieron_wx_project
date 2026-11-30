@@ -32,6 +32,7 @@ import pandas as pd
 from src.evaluation.evaluate import Evaluator
 from src.models.base_model import BaseModel
 from src.models.gradient_boosting import GradientBoostingModel
+from src.models.logistic_regression import LogisticRegressionModel
 from src.models.random_forest import RandomForestModel
 from src.pipeline.data_loader import DataLoader
 from src.pipeline.feature_engineering import FeatureEngineer
@@ -49,8 +50,8 @@ MODES = ("train", "evaluate")
 
 #: Models trained and evaluated on the same train/test split, in this order.
 #: Each is saved to saved_models/<name>.joblib.
-# TODO: add LogisticRegressionModel here when it is ready to be trained.
 MODEL_CLASSES: List[Type[BaseModel]] = [
+    LogisticRegressionModel,
     GradientBoostingModel,
     RandomForestModel,
 ]
