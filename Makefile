@@ -31,8 +31,9 @@ build-dev:
 # The project folder is mounted at /app, so eda.ipynb opens in the browser
 # and the changes and outputs you save are written to your project folder.
 # Open the http://127.0.0.1:8888 link with the token that is printed below. Press Ctrl+C to stop.
+# If config/.env exists, its ANTHROPIC_API_KEY is passed in for the AI assistant (see config/.env.example).
 run-dev:
-	docker run --rm -p 8888:8888 -v "$(CURDIR):/app" $(DEV_IMAGE)
+	docker run --rm -p 8888:8888 $(if $(wildcard config/.env),--env-file config/.env) -v "$(CURDIR):/app" $(DEV_IMAGE)
 
 # ---------------------------------------------------------------------------
 # Pipeline container (see docker-compose.yaml and build/pipeline.Dockerfile)

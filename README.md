@@ -44,7 +44,7 @@ The pipeline predicts `maintenance_required` from the machine sensor readings in
 │   │   ├── logistic_regression.py
 │   │   └── random_forest.py
 │   ├── evaluation/evaluate.py    metrics and feature importance on the test split
-│   └── utils/                    config loader and logger
+│   └── utils/                    config loader, logger and JupyterLab AI settings
 ├── saved_models/                 trained model (.joblib)
 ├── build/                        Dockerfiles for the development and pipeline containers
 ├── eda.ipynb                     exploratory data analysis
@@ -89,6 +89,16 @@ make full-dev
 Open the `http://127.0.0.1:8888` link printed in the terminal (it includes the access token). The project folder is mounted at `/app`, so saved changes to the notebook are written to your computer. Press Ctrl+C to stop.
 
 `make build-dev` only builds the image and `make run-dev` only starts it.
+
+### AI assistant in JupyterLab (optional)
+
+JupyterLab includes Jupyter AI, a chat sidebar that uses Claude.
+
+1. Copy `config/.env.example` to `config/.env` and paste your Anthropic API key. `config/.env` is ignored by git and docker, so the key is never committed or built into the image.
+2. Run `make full-dev` and open JupyterLab.
+3. Click the chat icon in the left sidebar and start typing. The assistant uses `claude-sonnet-5-5`, set in `build/dev.Dockerfile`. Do not pick a model from the settings dropdown, because that list only has retired models.
+
+In a notebook cell, run `%load_ext jupyter_ai_magics`, then start a cell with `%%ai anthropic-chat:claude-sonnet-5-5` to ask a question. Notebook content sent to the assistant goes to Anthropic.
 
 ## 5. Summary of EDA findings
 

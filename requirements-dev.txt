@@ -6,3 +6,7 @@ jupyterlab==4.6.1
 matplotlib==3.11.2
 seaborn==0.13.2
 scipy==1.17.1
+
+# AI assistant in JupyterLab (chat sidebar and %%ai magic), using Claude
+jupyter-ai==2.31.7
+langchain-anthropic==0.3.22
