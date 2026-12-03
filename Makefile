@@ -1,22 +1,35 @@
 # Makefile for the two containers. Run the commands from the project root.
 #   Development container (JupyterLab, to open and run eda.ipynb): make full-dev
 #   Pipeline container (runs the pipeline and prints the metrics):  make deploy
+#   Train only some models:  make train-random-forest, make train-logistic-regression,
+#                            or make train MODELS="random_forest logistic_regression"
 # Docker Desktop must be running.
 
 DEV_IMAGE = egt309_dev
 
-.PHONY: help full-dev build-dev run-dev deploy build-pipeline run-pipeline test-model
+# Models for "make train" and "make test-model". Empty means all three.
+# Names: logistic_regression gradient_boosting random_forest
+MODELS ?=
+MODELS_ARG = $(if $(strip $(MODELS)),--models $(MODELS))
+
+.PHONY: help full-dev build-dev run-dev deploy build-pipeline run-pipeline test-model \
+	train train-logistic-regression train-gradient-boosting train-random-forest
 
 help:
 	@echo Development container, JupyterLab for eda.ipynb
 	@echo   make full-dev        build the development image and start JupyterLab
 	@echo   make build-dev       only build the development image
 	@echo   make run-dev         only start JupyterLab, the image must already be built
-	@echo Pipeline container, trains the model and prints the metrics
-	@echo   make deploy          build the pipeline image and run the pipeline
+	@echo Pipeline container, trains the models and prints the metrics
+	@echo   make deploy          build the pipeline image and train all three models
 	@echo   make build-pipeline  only build the pipeline image
 	@echo   make run-pipeline    only run the pipeline, the image must already be built
-	@echo   make test-model      test the saved model in saved_models, nothing is retrained
+	@echo   make train-logistic-regression   train and save only Logistic Regression
+	@echo   make train-gradient-boosting     train and save only Gradient Boosting
+	@echo   make train-random-forest         train and save only Random Forest
+	@echo   make train MODELS=\"random_forest logistic_regression\"   train the models you list
+	@echo   make test-model      test the saved models in saved_models, nothing is retrained
+	@echo                        add MODELS=... to test only some of them
 
 # ---------------------------------------------------------------------------
 # Development container
@@ -39,10 +52,11 @@ run-dev:
 # Pipeline container (see docker-compose.yaml and build/pipeline.Dockerfile)
 # ---------------------------------------------------------------------------
 
-# Train a NEW model: build the image, then run the whole pipeline in it.
-# The evaluation report (recall, precision, F1, PR-AUC, confusion matrix and
-# feature importance) is printed at the end of the output.
-# The new model is saved to saved_models/gradient_boosting.joblib on your computer
+# Train NEW models: build the image, then run the whole pipeline in it.
+# All three models (Logistic Regression, Gradient Boosting, Random Forest) are
+# trained on the same train/test split, and an evaluation report (recall,
+# precision, F1, PR-AUC, confusion matrix and feature importance) is printed for each.
+# Each model is saved to saved_models/<name>.joblib on your computer
 # (the folder is mounted), and it replaces the model that was there.
 # config/config.yaml is mounted, so a change to it is used without rebuilding.
 deploy: build-pipeline run-pipeline
@@ -53,7 +67,21 @@ build-pipeline:
 run-pipeline:
 	docker compose run --rm pipeline
 
-# Test the model that is already saved in saved_models/: it is loaded and
+# Train only the models in MODELS (all of them when MODELS is empty).
+# Only their files in saved_models/ are replaced; the other saved models are kept.
+train: build-pipeline
+	docker compose run --rm pipeline python -m src.main $(MODELS_ARG)
+
+train-logistic-regression:
+	$(MAKE) train MODELS=logistic_regression
+
+train-gradient-boosting:
+	$(MAKE) train MODELS=gradient_boosting
+
+train-random-forest:
+	$(MAKE) train MODELS=random_forest
+
+# Test the models that are already saved in saved_models/: they are loaded and
 # evaluated on the test split, the same report is printed, nothing is retrained.
 test-model: build-pipeline
-	docker compose run --rm pipeline python -m src.main --mode evaluate
+	docker compose run --rm pipeline python -m src.main --mode evaluate $(MODELS_ARG)

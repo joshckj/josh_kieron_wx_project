@@ -120,6 +120,18 @@ models:
       C: [0.01, 0.1, 1.0, 10.0]
       solver: [lbfgs, liblinear]
 
+  random_forest:                             # models/random_forest.py
+    params:
+      n_estimators: 200
+      max_depth: 10                          # limits stop the trees memorising the training rows (see README)
+      min_samples_leaf: 20
+      max_features: sqrt
+      class_weight: balanced
+    param_grid:
+      n_estimators: [100, 200, 400]
+      max_depth: [6, 10, 15]                 # None (unlimited) is left out: it overfits and the file is about 370 MB
+      min_samples_leaf: [1, 20, 50]
+
 # -----------------------------------------------------------------------------
 # evaluation: metrics on the test split (used by evaluation/evaluate.py)
 # -----------------------------------------------------------------------------

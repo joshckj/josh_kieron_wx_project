@@ -7,6 +7,9 @@ Run from the project root, in one of two modes:
   python -m src.main --mode evaluate   load the saved model from saved_models/ and
                                        evaluate it on the test split (nothing is retrained)
 
+Add --models to run only some of the models, e.g.
+  python -m src.main --models random_forest logistic_regression
+
 Order of the steps:
   1. data_loader: load the readings from SQLite
   2. preprocessing.clean: stateless cleaning
@@ -56,6 +59,9 @@ MODEL_CLASSES: List[Type[BaseModel]] = [
     RandomForestModel,
 ]
 
+#: Names accepted by --models (the key of each model under ``models:`` in config.yaml).
+MODEL_NAMES = tuple(model_cls.name for model_cls in MODEL_CLASSES)
+
 
 def load_saved_model(path: Path):
     """Load a saved model pipeline, with a clear message if there is none yet.
@@ -71,26 +77,33 @@ def load_saved_model(path: Path):
     return BaseModel.load(path)
 
 
-def run(config_path: Optional[str] = None, mode: str = "train") -> Dict[str, Any]:
+def run(
+    config_path: Optional[str] = None,
+    mode: str = "train",
+    model_names: Optional[Sequence[str]] = None,
+) -> Dict[str, Any]:
     """Run the pipeline and return the main results.
 
     Args:
         config_path: Config file to use (default: config/config.yaml).
         mode: ``"train"`` trains each model and saves it to ``saved_models/``.
             ``"evaluate"`` loads the saved models and only evaluates them.
+        model_names: Names of the models to run (see ``MODEL_NAMES``).
+            ``None`` runs all of them.
 
     Returns:
         One result dict per model, keyed by model name (see ``run_model``).
     """
     if mode not in MODES:
         raise ValueError(f"Invalid mode '{mode}'. Expected one of {list(MODES)}.")
+    model_classes = select_models(model_names)
 
     # Config paths such as data/... are relative to the project root.
     os.chdir(PROJECT_ROOT)
 
     config = load_config(config_path)
     setup_logging(config.get("logging", {}).get("level", "INFO"))
-    logger.info("Mode: %s", mode)
+    logger.info("Mode: %s; models: %s", mode, [m.name for m in model_classes])
 
     loader = DataLoader.from_config(config)
     preprocessor = Preprocessor.from_config(config)
@@ -131,7 +144,7 @@ def run(config_path: Optional[str] = None, mode: str = "train") -> Dict[str, Any
     # 6-8. Train (or load), evaluate and save each model on the same split.
     evaluator = Evaluator.from_config(config)
     results: Dict[str, Dict[str, Any]] = {}
-    for model_cls in MODEL_CLASSES:
+    for model_cls in model_classes:
         model = model_cls.from_config(config, transformation)
         results[model.name] = run_model(
             model, mode, models_cfg, evaluator, X_train, X_test, y_train, y_test
@@ -140,6 +153,20 @@ def run(config_path: Optional[str] = None, mode: str = "train") -> Dict[str, Any
     if mode == "train":
         logger.info("To test the saved models without retraining, run: python -m src.main --mode evaluate")
     return results
+
+
+def select_models(model_names: Optional[Sequence[str]] = None) -> List[Type[BaseModel]]:
+    """Return the model classes to run, in the order of ``MODEL_CLASSES``.
+
+    Args:
+        model_names: Names from ``MODEL_NAMES``. ``None`` or empty selects all models.
+    """
+    if not model_names:
+        return list(MODEL_CLASSES)
+    unknown = sorted(set(model_names) - set(MODEL_NAMES))
+    if unknown:
+        raise ValueError(f"Unknown model(s) {unknown}. Expected any of {list(MODEL_NAMES)}.")
+    return [model_cls for model_cls in MODEL_CLASSES if model_cls.name in model_names]
 
 
 def run_model(
@@ -214,6 +241,14 @@ def parse_args(argv: Optional[Sequence[str]] = None) -> argparse.Namespace:
         help="train: build a new model and save it. evaluate: test the saved model (default: train)",
     )
     parser.add_argument(
+        "--models",
+        nargs="+",
+        choices=MODEL_NAMES,
+        default=None,
+        metavar="MODEL",
+        help=f"Models to run, any of: {', '.join(MODEL_NAMES)} (default: all)",
+    )
+    parser.add_argument(
         "--config",
         default=None,
         help="Path to a config file (default: config/config.yaml)",
@@ -223,4 +258,4 @@ def parse_args(argv: Optional[Sequence[str]] = None) -> argparse.Namespace:
 
 if __name__ == "__main__":
     args = parse_args()
-    run(args.config, args.mode)
+    run(args.config, args.mode, args.models)
