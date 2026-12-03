@@ -13,20 +13,27 @@ Order of the steps:
   3. feature_engineering: row-level features, then keep the chosen columns
   4. preprocessing.split: train/test split (the same rows every run, see the seed in config.yaml)
   5. transformation: impute / encode / scale, fitted on the train split only (train mode)
-  6. models: train gradient boosting (train mode) or load the saved one (evaluate mode)
+  6. models: train each model in MODEL_CLASSES (train mode) or load the saved ones (evaluate mode)
   7. evaluation: recall, precision, F1, PR-AUC and feature importance on the test split
-  8. save the trained model to saved_models/ (train mode)
+  8. save each trained model to saved_models/<name>.joblib (train mode)
+
+All models use the same train/test split (preprocessing.split.random_state) and
+the same model seed (models.random_state), both in config.yaml.
 """
 
 import argparse
 import logging
 import os
 from pathlib import Path
-from typing import Any, Dict, Optional, Sequence
+from typing import Any, Dict, List, Optional, Sequence, Type
+
+import pandas as pd
 
 from src.evaluation.evaluate import Evaluator
 from src.models.base_model import BaseModel
 from src.models.gradient_boosting import GradientBoostingModel
+from src.models.logistic_regression import LogisticRegressionModel
+from src.models.random_forest import RandomForestModel
 from src.pipeline.data_loader import DataLoader
 from src.pipeline.feature_engineering import FeatureEngineer
 from src.pipeline.preprocessing import Preprocessor
@@ -40,6 +47,14 @@ SAVED_MODELS_DIR = PROJECT_ROOT / "saved_models"
 
 #: "train" builds a new model, "evaluate" tests the model that is already saved.
 MODES = ("train", "evaluate")
+
+#: Models trained and evaluated on the same train/test split, in this order.
+#: Each is saved to saved_models/<name>.joblib.
+MODEL_CLASSES: List[Type[BaseModel]] = [
+    LogisticRegressionModel,
+    GradientBoostingModel,
+    RandomForestModel,
+]
 
 
 def load_saved_model(path: Path):
@@ -61,8 +76,11 @@ def run(config_path: Optional[str] = None, mode: str = "train") -> Dict[str, Any
 
     Args:
         config_path: Config file to use (default: config/config.yaml).
-        mode: ``"train"`` trains a new model and saves it to ``saved_models/``.
-            ``"evaluate"`` loads the saved model and only evaluates it.
+        mode: ``"train"`` trains each model and saves it to ``saved_models/``.
+            ``"evaluate"`` loads the saved models and only evaluates them.
+
+    Returns:
+        One result dict per model, keyed by model name (see ``run_model``).
     """
     if mode not in MODES:
         raise ValueError(f"Invalid mode '{mode}'. Expected one of {list(MODES)}.")
@@ -95,9 +113,6 @@ def run(config_path: Optional[str] = None, mode: str = "train") -> Dict[str, Any
     )
 
     models_cfg = config.get("models", {})
-    model = GradientBoostingModel.from_config(config, transformation)
-    model_path = SAVED_MODELS_DIR / f"{model.name}.joblib"
-    scores = None
 
     if mode == "train":
         # 5. Fit the transformation on train only, then check the result.
@@ -113,7 +128,48 @@ def run(config_path: Optional[str] = None, mode: str = "train") -> Dict[str, Any
         )
         logger.info("Model input columns: %s", list(train_ready.columns))
 
-        # 6. Train gradient boosting and cross-validate it on the training split.
+    # 6-8. Train (or load), evaluate and save each model on the same split.
+    evaluator = Evaluator.from_config(config)
+    results: Dict[str, Dict[str, Any]] = {}
+    for model_cls in MODEL_CLASSES:
+        model = model_cls.from_config(config, transformation)
+        results[model.name] = run_model(
+            model, mode, models_cfg, evaluator, X_train, X_test, y_train, y_test
+        )
+
+    if mode == "train":
+        logger.info("To test the saved models without retraining, run: python -m src.main --mode evaluate")
+    return results
+
+
+def run_model(
+    model: BaseModel,
+    mode: str,
+    models_cfg: Dict[str, Any],
+    evaluator: Evaluator,
+    X_train: pd.DataFrame,
+    X_test: pd.DataFrame,
+    y_train: pd.Series,
+    y_test: pd.Series,
+) -> Dict[str, Any]:
+    """Train (or load) one model, evaluate it on the test split and save it.
+
+    Args:
+        model: An unfitted model built with ``from_config``.
+        mode: ``"train"`` or ``"evaluate"`` (see ``run``).
+        models_cfg: The ``models`` section of config.yaml.
+        evaluator: Computes the test-split metrics and report.
+        X_train, X_test, y_train, y_test: The shared train/test split.
+
+    Returns:
+        Dict with the model, its CV scores (``None`` in evaluate mode), test
+        metrics, threshold table and feature importance.
+    """
+    model_path = SAVED_MODELS_DIR / f"{model.name}.joblib"
+    scores = None
+
+    if mode == "train":
+        # 6. Train the model and cross-validate it on the training split.
         model.fit(X_train, y_train, tuning=models_cfg.get("tuning"))
         scores = model.cross_validate(X_train, y_train)
         logger.info(
@@ -127,10 +183,9 @@ def run(config_path: Optional[str] = None, mode: str = "train") -> Dict[str, Any
     else:
         # 6. Use the model that is already saved. Nothing is trained.
         model.pipeline = load_saved_model(model_path)
-        logger.info("Loaded the saved model from %s (no training).", model_path)
+        logger.info("Loaded the saved %s from %s (no training).", model.name, model_path)
 
     # 7. Evaluate on the test split.
-    evaluator = Evaluator.from_config(config)
     metrics = evaluator.evaluate(model, X_test, y_test)
     importance = evaluator.feature_importance(model, X_test, y_test)
     thresholds = evaluator.threshold_table(model, X_test, y_test)
@@ -139,9 +194,7 @@ def run(config_path: Optional[str] = None, mode: str = "train") -> Dict[str, Any
     # 8. Save the new model so it can be tested later with --mode evaluate.
     if mode == "train":
         model.save(model_path)
-        logger.info("To test this saved model without retraining, run: python -m src.main --mode evaluate")
 
-    # TODO: add random_forest / logistic_regression here when they are implemented.
     return {
         "model": model,
         "cv": scores,
