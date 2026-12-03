@@ -19,6 +19,9 @@ wheels/
 .installed.cfg
 *.egg
 
+# API key for the AI assistant
+**/.env
+
 # Virtual environments
 venv/
 .venv/

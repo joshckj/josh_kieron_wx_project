@@ -31,6 +31,9 @@ RUN pip install --no-cache-dir -r requirements-dev.txt
 # Copy the rest of the project files
 COPY . .
 
+# AI assistant settings (default model and API key), see the comments in the file
+COPY src/utils/jupyter_server_config.py /root/.jupyter/jupyter_server_config.py
+
 # JupyterLab is served on port 8888
 EXPOSE 8888
 

@@ -11,6 +11,9 @@ __pycache__/
 *.so
 .Python
 
+# API key, passed in at run time and never copied into an image
+**/.env
+
 # Virtual environments
 venv/
 .venv/
