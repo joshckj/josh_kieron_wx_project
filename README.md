@@ -51,8 +51,7 @@ The pipeline predicts `maintenance_required` from the machine sensor readings in
 ├── Makefile                      shortcuts for the Docker commands
 ├── docker-compose.yaml
 ├── requirements.txt              packages for the pipeline
-├── requirements-dev.txt          pipeline packages plus Jupyter and plotting
-└── run.sh
+└── requirements-dev.txt          pipeline packages plus Jupyter and plotting
 ```
 
 ## 3. How to run the pipeline
@@ -63,10 +62,33 @@ Every setting is in `config/config.yaml`. Change it and run again, no code edits
 
 Docker Desktop must be running. Run these from the project root.
 
+#### Using `make` (Linux / macOS / WSL)
+
 | Command | What it does |
 | --- | --- |
-| `make deploy` | Builds the pipeline image, trains a new model, prints the evaluation report and saves the model to `saved_models/`. |
-| `make test-model` | Loads the model already in `saved_models/` and evaluates it on the test split. Nothing is retrained. |
+| `make deploy` | Builds the pipeline image, trains all three models, prints the evaluation report and saves the models to `saved_models/`. |
+| `make train-logistic-regression` | Trains and saves only Logistic Regression. |
+| `make train-gradient-boosting` | Trains and saves only Gradient Boosting. |
+| `make train-random-forest` | Trains and saves only Random Forest. |
+| `make train MODELS="random_forest logistic_regression"` | Trains and saves only the models listed. |
+| `make test-model` | Loads the models already in `saved_models/` and evaluates them on the test split. Nothing is retrained (add `MODELS=...` to test only some). |
+
+#### On Windows PowerShell (without `make`)
+
+```powershell
+# Build the pipeline image and train all three models
+docker compose build pipeline
+docker compose run --rm pipeline
+
+# Train only specific models
+docker compose run --rm pipeline python -m src.main --models random_forest logistic_regression
+
+# Evaluate saved models without retraining
+docker compose run --rm pipeline python -m src.main --mode evaluate
+
+# Evaluate only specific saved models
+docker compose run --rm pipeline python -m src.main --mode evaluate --models random_forest
+```
 
 `config/` and `saved_models/` are mounted into the container, so a config change is used without rebuilding and the trained model is written to your computer.
 
@@ -74,8 +96,17 @@ Docker Desktop must be running. Run these from the project root.
 
 ```bash
 pip install -r requirements.txt
-python -m src.main                  # train, evaluate and save
-python -m src.main --mode evaluate  # evaluate the saved model only
+python -m src.main                                              # train, evaluate and save all models
+python -m src.main --models random_forest logistic_regression   # train only specific models
+python -m src.main --mode evaluate                              # evaluate all saved models only
+python -m src.main --mode evaluate --models random_forest       # evaluate only specific saved models
+```
+
+To run `eda.ipynb` locally without Docker:
+
+```bash
+pip install -r requirements-dev.txt
+jupyter lab eda.ipynb
 ```
 
 ## 4. How to start the development environment
