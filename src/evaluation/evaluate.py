@@ -108,9 +108,16 @@ class Evaluator:
             "tp": int(tp),
         }
 
-    def evaluate(self, model: Any, X: pd.DataFrame, y: pd.Series) -> Dict[str, float]:
+    def evaluate(
+        self,
+        model: Any,
+        X: pd.DataFrame,
+        y: pd.Series,
+        y_proba: Optional[np.ndarray] = None,
+    ) -> Dict[str, float]:
         """Score a fitted ``BaseModel`` on ``X`` and ``y`` (usually the test split)."""
-        y_proba = model.predict_proba(X)[:, 1]
+        if y_proba is None:
+            y_proba = model.predict_proba(X)[:, 1]
         scores = self.metrics(y, y_proba)
         logger.info(
             "%s (threshold %.2f): recall %.3f | precision %.3f | F1 %.3f | "
@@ -135,13 +142,15 @@ class Evaluator:
         X: pd.DataFrame,
         y: pd.Series,
         thresholds: Sequence[float] = DEFAULT_THRESHOLDS,
+        y_proba: Optional[np.ndarray] = None,
     ) -> pd.DataFrame:
         """Show precision, recall and F1 for a range of probability cut-offs.
 
         A lower cut-off catches more of the machines that need maintenance
         (higher recall) but gives more false alarms (lower precision).
         """
-        y_proba = model.predict_proba(X)[:, 1]
+        if y_proba is None:
+            y_proba = model.predict_proba(X)[:, 1]
         rows = []
         for cutoff in thresholds:
             y_pred = (y_proba >= cutoff).astype(int)
