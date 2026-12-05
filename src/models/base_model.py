@@ -14,7 +14,9 @@ in config.yaml) and implement ``_make_estimator``.
 """
 
 import logging
+import shutil
 from abc import ABC, abstractmethod
+from datetime import datetime
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Union
 
@@ -233,10 +235,21 @@ class BaseModel(ABC):
     # ------------------------------------------------------------------ #
     # Saving
     # ------------------------------------------------------------------ #
-    def save(self, path: Union[str, Path]) -> Path:
-        """Save the fitted pipeline with joblib and return the path."""
+    def save(self, path: Union[str, Path], archive: bool = True) -> Path:
+        """Save the fitted pipeline with joblib and return the path.
+
+        If ``archive`` is True and ``path`` already exists, the previous file
+        is moved to ``<parent>/archive/<stem>_<timestamp><suffix>`` first.
+        """
         path = Path(path)
         path.parent.mkdir(parents=True, exist_ok=True)
+        if archive and path.exists():
+            archive_dir = path.parent / "archive"
+            archive_dir.mkdir(parents=True, exist_ok=True)
+            timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
+            archived_path = archive_dir / f"{path.stem}_{timestamp}{path.suffix}"
+            shutil.move(str(path), str(archived_path))
+            logger.info("Archived previous %s to %s.", self.name, archived_path)
         joblib.dump(self.pipeline, path)
         logger.info("Saved %s to %s.", self.name, path)
         return path
