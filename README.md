@@ -19,11 +19,13 @@ The pipeline predicts `maintenance_required` from the machine sensor readings in
 
 ## 1. Who wrote what
 
-| Member | Files |
-| --- | --- |
-| Josh | TBD |
-| Kieron | TBD |
-| Weixiang | TBD |
+Based on the git history (`git blame` for the current code). Each member walks through their own files in the presentation.
+
+| Member | .py files | Other files | Main file for the code quality assessment |
+| --- | --- | --- | --- |
+| Josh | `src/pipeline/data_loader.py`, `src/pipeline/transformation.py`, `src/models/base_model.py`, `src/models/gradient_boosting.py`, `src/evaluation/evaluate.py`, `src/utils/config_loader.py`, `src/utils/logger.py`, `src/utils/jupyter_server_config.py`, `src/main.py` (pipeline steps and train/evaluate modes), part of `src/pipeline/feature_engineering.py` (column selection, binning) | `eda.ipynb`, `build/dev.Dockerfile`, `build/pipeline.Dockerfile`, `Makefile` (container targets), `config/config.yaml` (features, transformation, models, evaluation) | `src/models/base_model.py` |
+| Kieron | `src/models/random_forest.py`, `src/pipeline/feature_engineering.py` (threshold flags, rolling features, column dropping), `src/main.py` (choosing models with `--models`) | `run.sh`, `Makefile` (`train` targets), `config/config.yaml` (random forest settings) | `src/models/random_forest.py` |
+| Weixiang | `src/pipeline/preprocessing.py`, `src/models/logistic_regression.py` | `docker-compose.yaml` (first version), `config/config.yaml` (data, preprocessing and logistic regression settings) | `src/pipeline/preprocessing.py` |
 
 ## 2. Project structure
 
@@ -51,7 +53,8 @@ The pipeline predicts `maintenance_required` from the machine sensor readings in
 ├── Makefile                      shortcuts for the Docker commands
 ├── docker-compose.yaml
 ├── requirements.txt              packages for the pipeline
-└── requirements-dev.txt          pipeline packages plus Jupyter and plotting
+├── requirements-dev.txt          pipeline packages plus Jupyter and plotting
+└── run.sh                        runs the pipeline without Docker (passes its arguments to src/main.py)
 ```
 
 ## 3. How to run the pipeline
@@ -102,12 +105,17 @@ python -m src.main --mode evaluate                              # evaluate all s
 python -m src.main --mode evaluate --models random_forest       # evaluate only specific saved models
 ```
 
-To run `eda.ipynb` locally without Docker:
+### With run.sh
+
+`run.sh` runs the same command from the project root and passes on every argument, so it works from any folder. Install the packages first (`pip install -r requirements.txt`).
 
 ```bash
-pip install -r requirements-dev.txt
-jupyter lab eda.ipynb
+./run.sh                                              # train, evaluate and save all three models
+./run.sh --models random_forest logistic_regression   # train only the models listed
+./run.sh --mode evaluate                              # evaluate the saved models, nothing is retrained
 ```
+
+If you get "permission denied", run `chmod +x run.sh` once, or use `bash run.sh`.
 
 ## 4. How to start the development environment
 
@@ -193,7 +201,7 @@ The model inputs are the five sensors and two new threshold features. They are b
 | Median imputation | All models, fitted on the training split only | `temperature` has 14% nulls. The median is used because the column has outliers. Median of the same machine and `IterativeImputer` on the other sensors were no more accurate. The one version that was more accurate needs the derived columns, which leak the target. |
 | `StandardScaler` | Logistic Regression only | The sensors have very different ranges (pressure 1 to 5, vibration up to 114). Trees only compare a value with a cut-off, so they do not need it. |
 | Stratified split | All models | Keeps 19.7% "Yes" in both the train and test sets. |
-| Class weights (`balanced`) | Logistic Regression and Gradient Boosting (set in `config/config.yaml`). Random Forest TBD | The target is imbalanced. A "Yes" reading counts about 4 times as much as a "No" reading. |
+| Class weights (`balanced`) | All three models (set in `config/config.yaml`) | The target is imbalanced. A "Yes" reading counts about 4 times as much as a "No" reading. |
 
 No categorical encoding is needed, because the only text and category columns are not used as inputs. Rolling-window features exist in the code (`add_rolling_features`) but are switched off, because they look at earlier rows.
 
@@ -203,7 +211,44 @@ Three models are trained, each a subclass of `BaseModel` (`src/models/base_model
 
 ### Logistic Regression
 
-TBD
+Uses scikit-learn's `LogisticRegression` (`src/models/logistic_regression.py`). It is the baseline: the simplest of the three models, and the one the tree models must beat to be worth their extra complexity.
+
+**Why this model**
+
+The table follows the algorithm selection factors from the course notes (dataset, assumptions of the algorithm, interpretability) and adds overfitting.
+
+| Criterion | How it applies to this data | Strength or weakness |
+| --- | --- | --- |
+| Imbalanced target | Only 19.7% of the readings need maintenance. `class_weight: balanced` in `config.yaml` gives a "Yes" reading about 4 times the weight of a "No" reading in the loss. | Strength, with a limit. In our tests the class weights did not change recall or precision at the 0.5 threshold (0.407 and 0.999 with and without them). They only move the predicted probabilities: for readings below both cut-offs, the probability is between 0.34 and 0.39 with the weights and between 0.11 and 0.14 without them. The real rate for these readings is 12.7%, so without weights the probabilities are closer to the truth. With the weights, the threshold table shows that any threshold of 0.3 or lower flags every reading. |
+| Outliers | The high `temperature` and `vibration` outliers are kept because all of them need maintenance (EDA Steps 2.5 and 2.6). A linear model can be pulled by extreme values, because they change the slope of the line. | Weakness in general, small here. All the outliers are above the cut-offs, so the threshold flags already mark them as "Yes". The fitted weight on the raw `temperature` (0.013) and `vibration` (0.009) is very small, so the outliers have little pull on the result. |
+| Scaling | The sensors have very different ranges (pressure 1 to 5, vibration up to 114). Logistic Regression multiplies each input by a weight, and the regularisation (`C`) penalises all the weights the same way, so the inputs must be on the same scale for the weights to be compared fairly. | Needs `StandardScaler`, which is fitted on the training split only. It is the only model that uses the scaler (`scaler_override = None`). Without scaling, the scores in our tests were the same, but training took about 5 times longer (0.38 against 0.08 seconds), because the solver needs more steps to converge. |
+| Assumptions of the algorithm | It assumes that each input has a straight-line effect on the log-odds of "Yes", and that the inputs are not strongly correlated with each other. The second holds (largest correlation between sensors 0.01, EDA Step 4.1). The first does not: the effect of temperature and vibration is a jump at 90 °C and 80 mm/s (EDA Step 4.3). | Weakness on its own, fixed by the threshold features. The two flags turn each jump into a 0/1 input, which a straight line can use. See "Why the threshold features are needed" below. |
+| Dataset size | About 100,000 rows and 7 inputs. | Strength. It is by far the fastest model: training takes under 0.1 seconds, against about 1.4 seconds for Gradient Boosting and about 5 seconds for Random Forest. |
+| Interpretability | Each input has one weight. The sign shows the direction and, because the inputs are scaled, the size can be compared between inputs. `feature_importances()` returns the absolute weights. | Strength. It is the easiest model to explain. The weights on the scaled inputs are 2.05 for `temperature_over_90` and 1.28 for `vibration_over_80`, and between -0.017 and 0.013 for the five raw sensors. Permutation importance gives the same ranking (0.310, 0.076 and 0.001 or less). The model is in effect the rule "maintenance if temperature >= 90 or vibration >= 80" that the EDA found. |
+| Overfitting | There are only 8 numbers to learn (7 weights and an intercept), so it cannot memorise 80,000 rows. | Strength. Train, CV and test balanced accuracy were 0.703, 0.703 and 0.704. On 5 other random splits, recall was between 0.406 and 0.410 and PR-AUC between 0.596 and 0.599. |
+
+**Why the threshold features are needed.** We trained the same model without the two flags (`feature_engineering.add_threshold_flags: false`). Without the flags it can only draw a straight line through the raw sensors, so it cannot put the jump at the right place. Precision fell from 0.999 to 0.294 (most of its alarms were false), PR-AUC fell from 0.597 to 0.482, and balanced accuracy fell from 0.704 to 0.624. Recall rose to 0.604 only because the model flagged far more readings. With the flags, Logistic Regression scores the same recall and precision as the two tree models at the 0.5 threshold.
+
+**Settings** (`models.logistic_regression.params` in `config/config.yaml`)
+
+| Parameter | Value |
+| --- | --- |
+| `C` | 1.0 |
+| `max_iter` | 1000 |
+| `class_weight` | balanced |
+| `solver` | lbfgs |
+
+- `C` is the inverse of the regularisation strength. A smaller value keeps the weights smaller. In our tests, 0.01, 0.1, 1.0 and 10 gave the same scores (recall 0.407, PR-AUC 0.597 to 0.598), because with only 7 inputs and 80,000 rows there is almost nothing to overfit. The scikit-learn default of 1.0 is kept.
+- `lbfgs` is the scikit-learn default solver and works well for this size of data. `liblinear` gave the same scores and was slightly slower (0.11 against 0.08 seconds).
+- `max_iter: 1000` gives the solver enough steps to converge. The default of 100 may stop before the solver converges.
+
+**Tuning**
+- Tuning is controlled by `models.tuning` in `config/config.yaml`. It is off by default (`enabled: false`), so the settings above are used as they are.
+- When switched on, it runs `GridSearchCV` (`method: grid`) or `RandomizedSearchCV` (`method: random`, `n_iter: 10`). Both use stratified 5-fold cross-validation on the training split and are scored with `balanced_accuracy`, because the target is imbalanced.
+- The search values are `C` in [0.01, 0.1, 1.0, 10.0] and `solver` in [lbfgs, liblinear]. That is 8 combinations, so the random search with 10 tries covers all of them.
+- In our test the search picked `C = 0.01` with a CV balanced accuracy of 0.7027, the same as the default settings. This agrees with the results above: the regularisation strength makes no difference for this data.
+- The best settings are refitted on all the training rows.
+- `cross_validate()` reports the train score against the CV score to check for overfitting.
 
 ### Random Forest
 
@@ -283,4 +328,68 @@ The table follows the algorithm selection factors from the course notes (dataset
 
 ## 8. Choice of metrics
 
-TODO
+The metrics are computed in `src/evaluation/evaluate.py` on the test split (20,000 readings, 3,939 of them "Yes"). The settings are in the `evaluation` section of `config/config.yaml`.
+
+### Why not accuracy
+
+80.3% of the readings need no maintenance, so a model that always predicts "No" is 80.3% accurate while finding no machine that needs maintenance. Accuracy is printed in the report, next to this 0.803 baseline, but no decision is based on it.
+
+### Metrics used
+
+| Metric | What it measures | Why it matters for this problem |
+| --- | --- | --- |
+| **Recall** ("Yes" class) | Of the readings that need maintenance, the share the model flags | **Main metric.** A missed reading is a machine that needs maintenance and gets none, which can lead to an unscheduled breakdown during production. Avoiding that is the purpose of the alert system in the problem statement. |
+| **Precision** ("Yes" class) | Of the readings the model flags, the share that really need maintenance | The cost of false alarms. If precision is low, the maintenance team is sent to machines that are fine and may start to ignore the alerts. |
+| **F1** | Combines recall and precision into one number | Shows whether a gain in recall is paid for with too many false alarms. |
+| **PR-AUC** (average precision) | Precision and recall over all thresholds, not only 0.5 | Measures how well the model ranks "Yes" readings above "No" readings, whatever threshold is chosen later. It is suited to a rare class: random guessing scores 0.197 (the share of "Yes"), so the baseline is clear. ROC-AUC is also printed, but with a rare class it can look good even when precision is poor. |
+| **Balanced accuracy** | The average of the recall on "Yes" and the recall on "No" | Used to score cross-validation and tuning (`models.scoring`). It cannot be gamed: flagging every reading gives recall 1.0 but balanced accuracy only 0.5, and flagging none gives 0.5 too. Tuning on recall alone would pick the model that flags everything. |
+| **Confusion matrix** | The counts of correct alerts, missed readings and false alarms | Turns the rates into numbers the maintenance team can picture. |
+
+### Threshold
+
+A reading is predicted "Yes" when the predicted probability is at or above `evaluation.threshold` (0.5). The report also shows precision and recall at thresholds from 0.1 to 0.9. A lower threshold catches more of the readings that need maintenance but raises more false alarms. The threshold can be changed in `config/config.yaml` without retraining, so the company can choose the balance it wants.
+
+### Results on the test split (threshold 0.5)
+
+| Model | Recall | Precision | F1 | PR-AUC | Balanced accuracy | Readings found (of 3,939) | False alarms (of 16,061) |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| Logistic Regression | 0.407 | 0.999 | 0.579 | 0.597 | 0.704 | 1,604 | 2 |
+| Gradient Boosting | 0.409 | 0.976 | 0.576 | 0.614 | 0.703 | 1,611 | 39 |
+| Random Forest | 0.407 | 0.996 | 0.578 | 0.615 | 0.703 | 1,604 | 6 |
+
+All three models beat the baselines by a wide margin (PR-AUC about 0.6 against 0.197), and all three reach almost the same recall and precision at the 0.5 threshold. The EDA explains why:
+
+- The test split has 1,606 readings at or above 90 °C or 80 mm/s. Almost all of them need maintenance, and these are the readings every model flags. At the 0.5 threshold, all three models have in effect learned the rule that the EDA found.
+- The other 2,335 readings that need maintenance are below both cut-offs. For these, the sensor values are the same as for the readings that need no maintenance (EDA Step 4.3, Insight 10), so no model can separate them with the sensors alone. A recall of about 0.41 is the limit of what the sensors can show, not a sign that the models are poorly built. The derived columns would raise it, but they leak the target (section 5).
+
+The models differ when the threshold is lowered to 0.4:
+
+| Model | Recall | Precision | Readings flagged |
+| --- | --- | --- | --- |
+| Logistic Regression | 0.407 | 0.999 | 1,606 |
+| Gradient Boosting | 0.548 | 0.432 | 4,995 |
+| Random Forest | 0.539 | 0.458 | 4,635 |
+
+Logistic Regression gives every reading below both cut-offs almost the same probability (0.34 to 0.39), so it can only flag all of them or none of them. The tree models give these readings different probabilities. Lowering the threshold to 0.4 lets them catch about 520 to 550 more of the readings that need maintenance, at the cost of about 2,500 to 2,800 more false alarms.
+
+### Choice of final model
+
+> **To be confirmed by the team.** The recommendation below follows from the results above.
+
+We recommend **Random Forest**. At the 0.5 threshold it finds as many of the readings that need maintenance as the other models, with only 6 false alarms out of 16,061. It has the highest PR-AUC (0.615), so it ranks the readings best. Unlike Logistic Regression, it also gives the company a real choice of threshold: at 0.4 it raises recall to 0.539, with better precision than Gradient Boosting at the same threshold (0.458 against 0.432). Logistic Regression remains a useful baseline, because it shows that most of what the models learn is the two-cut-off rule. Gradient Boosting scores almost the same as Random Forest but raises 39 false alarms at 0.5.
+
+### Which features contribute most
+
+The problem statement asks which features contribute most to `maintenance_required`. The pipeline uses **permutation importance** for every model. It shuffles one input at a time on the test split and measures the drop in PR-AUC (`evaluation.permutation_scoring: average_precision`). This works the same way for all three models, unlike the built-in importances, which differ between models and which `HistGradientBoostingClassifier` does not have.
+
+| Feature | Logistic Regression | Random Forest | Gradient Boosting |
+| --- | --- | --- | --- |
+| `temperature` | 0.001 | **0.143** | 0.016 |
+| `temperature_over_90` | **0.310** | 0.011 | **0.137** |
+| `vibration` | 0.000 | 0.024 | 0.002 |
+| `vibration_over_80` | 0.076 | 0.004 | 0.029 |
+| `humidity`, `pressure`, `energy_consumption` | 0.001 or less | 0.001 or less | 0.001 or less |
+
+- **Temperature is the most important feature, and vibration is second, in all three models.** Each model takes the information from either the raw sensor or its flag. Logistic Regression needs the flag. Random Forest uses the raw value, because it finds the cut-off itself. Once one of the two is used, the other adds little, because they hold the same information.
+- **`humidity`, `pressure` and `energy_consumption` contribute almost nothing**, as the EDA found (Step 4.2). They are kept in `features.sensors` so that this can be shown, and they can be removed there.
+- `timestamp` and `machine_id` also appear in the report, with an importance of 0.000. Permutation importance shuffles the columns given to the whole pipeline, and the transformation step drops these two columns (`encode_machine_id: false`), so shuffling them cannot change the result. The 0.000 confirms that the models do not use them.
