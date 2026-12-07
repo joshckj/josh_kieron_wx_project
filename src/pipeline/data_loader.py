@@ -19,6 +19,8 @@ from typing import List, Optional
 
 import pandas as pd
 
+from src.utils.config_loader import PROJECT_ROOT
+
 logger = logging.getLogger(__name__)
 
 # Small table that remembers which CSV version each data table was built from.
@@ -48,8 +50,10 @@ class DataLoader:
         timestamp_column: str = "timestamp",
         required_columns: Optional[List[str]] = None,
     ) -> None:
-        self.csv_path = Path(csv_path)
-        self.db_path = Path(db_path)
+        csv_p = Path(csv_path)
+        db_p = Path(db_path)
+        self.csv_path = csv_p if csv_p.is_absolute() else PROJECT_ROOT / csv_p
+        self.db_path = db_p if db_p.is_absolute() else PROJECT_ROOT / db_p
         self.table_name = table_name
         self.chunksize = chunksize
         self.timestamp_column = timestamp_column

@@ -25,8 +25,8 @@ the same model seed (models.random_state), both in config.yaml.
 """
 
 import argparse
+import json
 import logging
-import os
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Sequence, Type
 
@@ -47,6 +47,7 @@ from src.utils.logger import setup_logging
 logger = logging.getLogger(__name__)
 
 SAVED_MODELS_DIR = PROJECT_ROOT / "saved_models"
+REPORTS_DIR = PROJECT_ROOT / "reports"
 
 #: "train" builds a new model, "evaluate" tests the model that is already saved.
 MODES = ("train", "evaluate")
@@ -98,9 +99,6 @@ def run(
         raise ValueError(f"Invalid mode '{mode}'. Expected one of {list(MODES)}.")
     model_classes = select_models(model_names)
 
-    # Config paths such as data/... are relative to the project root.
-    os.chdir(PROJECT_ROOT)
-
     config = load_config(config_path)
     setup_logging(config.get("logging", {}).get("level", "INFO"))
     logger.info("Mode: %s; models: %s", mode, [m.name for m in model_classes])
@@ -127,19 +125,19 @@ def run(
 
     models_cfg = config.get("models", {})
 
-    if mode == "train":
-        # 5. Fit the transformation on train only, then check the result.
+    if mode == "train" and logger.isEnabledFor(logging.DEBUG):
+        # 5. Optional debug check: fit the transformation on train only.
         transformer = transformation.build()
         train_ready = transformer.fit_transform(X_train)
         test_ready = transformer.transform(X_test)
-        logger.info(
+        logger.debug(
             "Transformed: train %s, test %s; NaN left: train %d, test %d.",
             train_ready.shape,
             test_ready.shape,
             int(train_ready.isna().sum().sum()),
             int(test_ready.isna().sum().sum()),
         )
-        logger.info("Model input columns: %s", list(train_ready.columns))
+        logger.debug("Model input columns: %s", list(train_ready.columns))
 
     # 6-8. Train (or load), evaluate and save each model on the same split.
     evaluator = Evaluator.from_config(config)
@@ -212,11 +210,15 @@ def run_model(
         model.pipeline = load_saved_model(model_path)
         logger.info("Loaded the saved %s from %s (no training).", model.name, model_path)
 
-    # 7. Evaluate on the test split.
-    metrics = evaluator.evaluate(model, X_test, y_test)
+    # 7. Evaluate on the test split (compute predicted probabilities once).
+    y_proba = model.predict_proba(X_test)[:, 1]
+    metrics = evaluator.evaluate(model, X_test, y_test, y_proba=y_proba)
     importance = evaluator.feature_importance(model, X_test, y_test)
-    thresholds = evaluator.threshold_table(model, X_test, y_test)
-    logger.info("\n%s", evaluator.format_report(model.name, metrics, thresholds, importance))
+    thresholds = evaluator.threshold_table(model, X_test, y_test, y_proba=y_proba)
+    report = evaluator.format_report(model.name, metrics, thresholds, importance)
+    logger.info("\n%s", report)
+
+    save_evaluation_report(model.name, report, metrics, thresholds)
 
     # 8. Save the new model so it can be tested later with --mode evaluate.
     if mode == "train":
@@ -229,6 +231,23 @@ def run_model(
         "thresholds": thresholds,
         "importance": importance,
     }
+
+
+def save_evaluation_report(
+    model_name: str,
+    report: str,
+    metrics: Dict[str, float],
+    thresholds: pd.DataFrame,
+    reports_dir: Path = REPORTS_DIR,
+) -> None:
+    """Save the text report, metrics JSON, and threshold table to ``reports/``."""
+    reports_dir.mkdir(parents=True, exist_ok=True)
+    (reports_dir / f"{model_name}_report.txt").write_text(report, encoding="utf-8")
+    (reports_dir / f"{model_name}_metrics.json").write_text(
+        json.dumps(metrics, indent=2), encoding="utf-8"
+    )
+    thresholds.to_csv(reports_dir / f"{model_name}_thresholds.csv")
+    logger.info("Saved evaluation report for %s to %s", model_name, reports_dir)
 
 
 def parse_args(argv: Optional[Sequence[str]] = None) -> argparse.Namespace:
