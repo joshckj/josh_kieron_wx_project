@@ -106,6 +106,7 @@ class BaseModel(ABC):
     # Building
     # ------------------------------------------------------------------ #
     def _build_pipeline(self) -> Pipeline:
+        """Assemble the transformation and estimator steps into a scikit-learn Pipeline."""
         return Pipeline(
             steps=[
                 (TRANSFORM_STEP, self.transformation.build(self.scaler_override)),
@@ -114,6 +115,7 @@ class BaseModel(ABC):
         )
 
     def _cv(self) -> StratifiedKFold:
+        """Create the stratified K-fold splitter used for cross-validation and tuning."""
         return StratifiedKFold(
             n_splits=self.cv_folds, shuffle=True, random_state=self.random_state
         )

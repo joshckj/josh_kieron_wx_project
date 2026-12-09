@@ -43,6 +43,7 @@ class _NumericSelector:
         self.excluded = tuple(excluded)
 
     def __call__(self, X: pd.DataFrame) -> List[str]:
+        """Return numeric/boolean column names excluding those in ``self.excluded``."""
         numeric = X.select_dtypes(include=["number", "bool"]).columns
         return [col for col in numeric if col not in self.excluded]
 
@@ -114,6 +115,7 @@ class Transformation:
 
     @staticmethod
     def _make_scaler(name: str) -> Any:
+        """Return a scikit-learn scaler instance for ``name``, or ``'passthrough'``."""
         if name == "standard":
             return StandardScaler()
         if name == "minmax":

@@ -92,7 +92,7 @@ transformation:
 # -----------------------------------------------------------------------------
 models:
   cv_folds: 5
-  scoring: balanced_accuracy                 # target is imbalanced (about 20% positive)
+  scoring: balanced_accuracy                 # "balanced_accuracy", "f1", "recall", "precision", "roc_auc", or "average_precision" (target is imbalanced, ~20% positive)
   random_state: 42
   tuning:
     enabled: false
@@ -138,15 +138,15 @@ models:
 evaluation:
   threshold: 0.5                             # probability at or above which a reading is predicted as "maintenance required"
   permutation_repeats: 5                     # how many times each feature is shuffled for the importance
-  permutation_scoring: average_precision     # score used to measure the drop in permutation importance
+  permutation_scoring: average_precision     # "average_precision", "roc_auc", "f1", "balanced_accuracy", "recall", or "precision"
 
 # -----------------------------------------------------------------------------
 # inference: predict new readings with a saved model (used by inference/predict.py)
 # -----------------------------------------------------------------------------
 inference:
-  model: random_forest                       # saved model to use: saved_models/<model>.joblib
+  model: random_forest                       # "logistic_regression", "gradient_boosting", or "random_forest" (saved_models/<model>.joblib)
   input_path: inference/input.csv            # CSV of readings to predict, one per row, no target column
   output_path: inference/predictions.csv     # input columns plus the probability and the predicted class
 
 logging:
-  level: INFO
+  level: INFO                                # "DEBUG", "INFO", "WARNING", "ERROR", or "CRITICAL"
