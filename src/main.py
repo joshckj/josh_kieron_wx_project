@@ -47,7 +47,7 @@ from src.utils.logger import setup_logging
 logger = logging.getLogger(__name__)
 
 SAVED_MODELS_DIR = PROJECT_ROOT / "saved_models"
-REPORTS_DIR = PROJECT_ROOT / "reports"
+REPORTS_DIR = PROJECT_ROOT / "logs" / "evaluations"
 
 #: "train" builds a new model, "evaluate" tests the model that is already saved.
 MODES = ("train", "evaluate")
@@ -240,7 +240,7 @@ def save_evaluation_report(
     thresholds: pd.DataFrame,
     reports_dir: Path = REPORTS_DIR,
 ) -> None:
-    """Save the text report, metrics JSON, and threshold table to ``reports/``."""
+    """Save the text report, metrics JSON, and threshold table to ``logs/evaluations/``."""
     reports_dir.mkdir(parents=True, exist_ok=True)
     (reports_dir / f"{model_name}_report.txt").write_text(report, encoding="utf-8")
     (reports_dir / f"{model_name}_metrics.json").write_text(
