@@ -13,4 +13,7 @@ services:
       - ./config:/app/config
       # saved_models is mounted so the trained model is saved in the project folder on your computer
       - ./saved_models:/app/saved_models
+      # inference is mounted for input CSVs and predicted output CSVs
       - ./inference:/app/inference
+      # logs is mounted so run logs, config snapshots, and evaluation reports persist on host
+      - ./logs:/app/logs

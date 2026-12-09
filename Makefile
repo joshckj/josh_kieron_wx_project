@@ -20,7 +20,8 @@ OUTPUT ?=
 PREDICT_ARGS = $(if $(strip $(MODEL)),--model $(MODEL)) $(if $(strip $(INPUT)),--input $(INPUT)) $(if $(strip $(OUTPUT)),--output $(OUTPUT))
 
 .PHONY: help full-dev build-dev run-dev deploy build-pipeline run-pipeline test-model \
-	train train-logistic-regression train-gradient-boosting train-random-forest predict
+	train train-logistic-regression train-gradient-boosting train-random-forest predict \
+	logs logs-config logs-eval
 
 help:
 	@echo Development container, JupyterLab for eda.ipynb
@@ -39,6 +40,9 @@ help:
 	@echo                        add MODELS=... to test only some of them
 	@echo   make predict         predict the rows in inference/input.csv with the saved model
 	@echo                        add MODEL=..., INPUT=inference/... or OUTPUT=inference/... to change them
+	@echo   make logs            view the latest run log in logs/runs/
+	@echo   make logs-config     view the latest config.yaml snapshot in logs/configs/
+	@echo   make logs-eval       view the latest evaluation report in logs/evaluations/
 
 # ---------------------------------------------------------------------------
 # Development container
@@ -100,3 +104,19 @@ test-model: build-pipeline
 # with the probability and the predicted class for each row. Nothing is retrained.
 predict: build-pipeline
 	docker compose run --rm pipeline python -m src.inference.predict $(PREDICT_ARGS)
+
+# ---------------------------------------------------------------------------
+# Logs, config snapshots, and evaluation reports (saved under logs/)
+# ---------------------------------------------------------------------------
+
+# Print the most recent execution log from logs/runs/
+logs:
+	@ls -t logs/runs/run_*.log 2>/dev/null | head -n 1 | xargs -r cat
+
+# Print the most recent config.yaml snapshot from logs/configs/
+logs-config:
+	@ls -t logs/configs/config_*.yaml 2>/dev/null | head -n 1 | xargs -r cat
+
+# Print the most recent evaluation report from logs/evaluations/
+logs-eval:
+	@ls -t logs/evaluations/eval_*.json 2>/dev/null | head -n 1 | xargs -r cat

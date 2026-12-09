@@ -145,6 +145,19 @@ python -m src.inference.predict --input my_rows.csv --model gradient_boosting
 
 The default model and the input and output paths are in the `inference` section of `config/config.yaml`. With Docker, only the `inference/` folder is mounted, so the input and output files must be inside it. On Windows PowerShell without `make`, run `docker compose run --rm pipeline python -m src.inference.predict`.
 
+### Viewing logs, config snapshots, and evaluation reports
+
+Every run automatically saves timestamped outputs under `logs/`:
+- `logs/runs/run_<timestamp>.log` — execution logs
+- `logs/configs/config_<timestamp>.yaml` — snapshot of `config/config.yaml` used for that run
+- `logs/evaluations/eval_<timestamp>.json` — evaluation reports
+
+```bash
+make logs             # view the latest execution log
+make logs-config      # view the latest config.yaml snapshot
+make logs-eval        # view the latest evaluation report
+```
+
 ## 4. How to start the development environment
 
 The development container runs JupyterLab so `eda.ipynb` can be opened and run in the browser.
