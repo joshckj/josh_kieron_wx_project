@@ -33,3 +33,8 @@ Thumbs.db
 # Logs & temp files
 *.log
 tmp/
+
+# Built or written by the pipeline, not needed in the image
+data/machine_readings.db
+reports/
+saved_models/archive/

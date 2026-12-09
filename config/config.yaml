@@ -140,5 +140,13 @@ evaluation:
   permutation_repeats: 5                     # how many times each feature is shuffled for the importance
   permutation_scoring: average_precision     # score used to measure the drop in permutation importance
 
+# -----------------------------------------------------------------------------
+# inference: predict new readings with a saved model (used by inference/predict.py)
+# -----------------------------------------------------------------------------
+inference:
+  model: random_forest                       # saved model to use: saved_models/<model>.joblib
+  input_path: inference/input.csv            # CSV of readings to predict, one per row, no target column
+  output_path: inference/predictions.csv     # input columns plus the probability and the predicted class
+
 logging:
   level: INFO

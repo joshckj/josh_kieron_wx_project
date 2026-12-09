@@ -37,3 +37,9 @@ ENV/
 .idea/
 .DS_Store
 Thumbs.db
+
+# Files the pipeline writes when it runs
+data/machine_readings.db
+reports/
+saved_models/archive/
+inference/predictions.csv

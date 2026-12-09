@@ -13,3 +13,4 @@ services:
       - ./config:/app/config
       # saved_models is mounted so the trained model is saved in the project folder on your computer
       - ./saved_models:/app/saved_models
+      - ./inference:/app/inference

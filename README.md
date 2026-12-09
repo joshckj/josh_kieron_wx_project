@@ -46,8 +46,10 @@ Based on the git history (`git blame` for the current code). Each member walks t
 │   │   ├── logistic_regression.py
 │   │   └── random_forest.py
 │   ├── evaluation/evaluate.py    metrics and feature importance on the test split
+│   ├── inference/predict.py      predicts new readings from a CSV with a saved model
 │   └── utils/                    config loader, logger and JupyterLab AI settings
 ├── saved_models/                 trained model (.joblib)
+├── inference/                    input.csv to predict, predictions.csv is written here
 ├── build/                        Dockerfiles for the development and pipeline containers
 ├── eda.ipynb                     exploratory data analysis
 ├── Makefile                      shortcuts for the Docker commands
@@ -116,6 +118,32 @@ python -m src.main --mode evaluate --models random_forest       # evaluate only 
 ```
 
 If you get "permission denied", run `chmod +x run.sh` once, or use `bash run.sh`.
+
+### Predicting new readings
+
+`src/inference/predict.py` loads a saved model and predicts `maintenance_required` for new readings. Train the models first (any command above), because it uses the files in `saved_models/`.
+
+**Input.** A CSV with one reading per row and these columns: `timestamp`, `machine_id`, `temperature`, `vibration`, `humidity`, `pressure`, `energy_consumption`. These are the same columns as the dataset, without the target and the five derived columns. `inference/input.csv` is an example with 6 rows. A blank `temperature` is allowed (it is filled with the median from training), and a negative `vibration` is converted with `abs()`, the same as in training. If the file also has the derived columns or `maintenance_required`, they are ignored.
+
+**Output.** `inference/predictions.csv`: the input columns plus two new ones.
+
+| Column | Meaning |
+| --- | --- |
+| `maintenance_required_probability` | The model's probability that the reading needs maintenance |
+| `predicted_maintenance_required` | 1 if the probability is at or above `evaluation.threshold` (0.5), else 0 |
+
+The rows go through the same cleaning and feature engineering as in training, and the saved pipeline imputes and scales them with the values it learned from the training split. Nothing is retrained.
+
+```bash
+make predict                                              # Docker: inference/input.csv with Random Forest
+make predict MODEL=logistic_regression                    # use another saved model
+make predict INPUT=inference/my_rows.csv OUTPUT=inference/my_predictions.csv
+
+python -m src.inference.predict                           # without Docker, same defaults
+python -m src.inference.predict --input my_rows.csv --model gradient_boosting
+```
+
+The default model and the input and output paths are in the `inference` section of `config/config.yaml`. With Docker, only the `inference/` folder is mounted, so the input and output files must be inside it. On Windows PowerShell without `make`, run `docker compose run --rm pipeline python -m src.inference.predict`.
 
 ## 4. How to start the development environment
 
@@ -204,6 +232,31 @@ The model inputs are the five sensors and two new threshold features. They are b
 | Class weights (`balanced`) | All three models (set in `config/config.yaml`) | The target is imbalanced. A "Yes" reading counts about 4 times as much as a "No" reading. |
 
 No categorical encoding is needed, because the only text and category columns are not used as inputs. Rolling-window features exist in the code (`add_rolling_features`) but are switched off, because they look at earlier rows.
+
+### Checks for data leakage
+
+Leakage means the model learns from information it would not have when it makes a real prediction, so the test scores look better than they will be in use. The pipeline prevents it in four ways:
+
+| Risk | How it is handled |
+| --- | --- |
+| Columns that give away the target | The five derived columns determine `maintenance_required` exactly (section 5), so `Preprocessor.clean` drops them before anything else. |
+| Statistics learned from the test rows | The split is made before anything is fitted. The median imputer and the scaler sit inside each model's pipeline, so they are fitted on the training rows only, and refitted in every cross-validation fold. |
+| Steps before the split | Only steps that learn nothing from the data run before the split: `abs()` on vibration, the threshold flags (fixed cut-offs from the config) and dropping exact duplicate rows. None of them uses the target. Dropping duplicates before the split also stops the same reading from appearing in both train and test. |
+| Features that look at other rows | The rolling-window features are switched off (`add_rolling_features: false`). |
+
+We also tested the two places where some leakage could still happen:
+
+- **The 90 °C and 80 mm/s cut-offs were found in the EDA on all 100,000 readings, including the rows that later form the test split.** We repeated the search on the training split only. It gives the same cut-offs: in the training rows, 4,664 of the 4,669 readings at or above 90 °C and 1,857 of the 1,858 readings at or above 80 mm/s need maintenance, against 13.9% and 17.8% below them. The test rows are not needed to find the cut-offs.
+- **The readings are a time series, one per minute per machine, but the split is random.** A random split puts neighbouring minutes of the same machine in both train and test, and the model could learn from the "future". We trained again with a time-based split (`preprocessing.split.strategy: time`): the models train on the readings up to 25 Feb 2025 and are tested on the readings after it. The scores barely change:
+
+| Model | Split | Recall | Precision | PR-AUC | Balanced accuracy |
+| --- | --- | --- | --- | --- | --- |
+| Logistic Regression | Random (stratified) | 0.407 | 0.999 | 0.597 | 0.704 |
+| Logistic Regression | Time-based | 0.405 | 1.000 | 0.596 | 0.702 |
+| Random Forest | Random (stratified) | 0.407 | 0.996 | 0.615 | 0.703 |
+| Random Forest | Time-based | 0.405 | 0.999 | 0.615 | 0.702 |
+
+The models use each reading on its own, and the EDA found no effect of time (section 5), so nearby rows give the model nothing extra. The stratified split is kept because it holds the "Yes" share at 19.7% in both splits. The time-based split remains in the config for anyone who wants to repeat the check.
 
 ## 7. Choice of models and tuning
 

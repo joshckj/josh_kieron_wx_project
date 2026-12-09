@@ -12,8 +12,15 @@ DEV_IMAGE = egt309_dev
 MODELS ?=
 MODELS_ARG = $(if $(strip $(MODELS)),--models $(MODELS))
 
+# Options for "make predict". Empty means the values in the inference section of config.yaml.
+# INPUT and OUTPUT must be inside the inference/ folder, because only that folder is mounted.
+MODEL ?=
+INPUT ?=
+OUTPUT ?=
+PREDICT_ARGS = $(if $(strip $(MODEL)),--model $(MODEL)) $(if $(strip $(INPUT)),--input $(INPUT)) $(if $(strip $(OUTPUT)),--output $(OUTPUT))
+
 .PHONY: help full-dev build-dev run-dev deploy build-pipeline run-pipeline test-model \
-	train train-logistic-regression train-gradient-boosting train-random-forest
+	train train-logistic-regression train-gradient-boosting train-random-forest predict
 
 help:
 	@echo Development container, JupyterLab for eda.ipynb
@@ -30,6 +37,8 @@ help:
 	@echo   make train MODELS=\"random_forest logistic_regression\"   train the models you list
 	@echo   make test-model      test the saved models in saved_models, nothing is retrained
 	@echo                        add MODELS=... to test only some of them
+	@echo   make predict         predict the rows in inference/input.csv with the saved model
+	@echo                        add MODEL=..., INPUT=inference/... or OUTPUT=inference/... to change them
 
 # ---------------------------------------------------------------------------
 # Development container
@@ -85,3 +94,9 @@ train-random-forest:
 # evaluated on the test split, the same report is printed, nothing is retrained.
 test-model: build-pipeline
 	docker compose run --rm pipeline python -m src.main --mode evaluate $(MODELS_ARG)
+
+# Predict new readings with a saved model. Reads inference/input.csv (one reading
+# per row, no maintenance_required column) and writes inference/predictions.csv
+# with the probability and the predicted class for each row. Nothing is retrained.
+predict: build-pipeline
+	docker compose run --rm pipeline python -m src.inference.predict $(PREDICT_ARGS)
