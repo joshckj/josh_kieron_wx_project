@@ -438,12 +438,6 @@ The models differ when the threshold is lowered to 0.4:
 
 Logistic Regression gives every reading below both cut-offs almost the same probability (0.34 to 0.39), so it can only flag all of them or none of them. The tree models give these readings different probabilities. Lowering the threshold to 0.4 lets them catch about 520 to 550 more of the readings that need maintenance, at the cost of about 2,500 to 2,800 more false alarms.
 
-### Choice of final model
-
-> **To be confirmed by the team.** The recommendation below follows from the results above.
-
-We recommend **Random Forest**. At the 0.5 threshold it finds as many of the readings that need maintenance as the other models, with only 6 false alarms out of 16,061. It has the highest PR-AUC (0.615), so it ranks the readings best. Unlike Logistic Regression, it also gives the company a real choice of threshold: at 0.4 it raises recall to 0.539, with better precision than Gradient Boosting at the same threshold (0.458 against 0.432). Logistic Regression remains a useful baseline, because it shows that most of what the models learn is the two-cut-off rule. Gradient Boosting scores almost the same as Random Forest but raises 39 false alarms at 0.5.
-
 ### Which features contribute most
 
 The problem statement asks which features contribute most to `maintenance_required`. The pipeline uses **permutation importance** for every model. It shuffles one input at a time on the test split and measures the drop in PR-AUC (`evaluation.permutation_scoring: average_precision`). This works the same way for all three models, unlike the built-in importances, which differ between models and which `HistGradientBoostingClassifier` does not have.
