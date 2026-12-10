@@ -23,9 +23,9 @@ Based on the git history (`git blame` for the current code). Each member walks t
 
 | Member | .py files | Other files | Main file for the code quality assessment |
 | --- | --- | --- | --- |
-| Josh | `src/pipeline/data_loader.py`, `src/pipeline/transformation.py`, `src/models/base_model.py`, `src/models/gradient_boosting.py`, `src/evaluation/evaluate.py`, `src/utils/config_loader.py`, `src/utils/logger.py`, `src/utils/jupyter_server_config.py`, `src/main.py` (pipeline steps and train/evaluate modes), part of `src/pipeline/feature_engineering.py` (column selection, binning) | `eda.ipynb`, `build/dev.Dockerfile`, `build/pipeline.Dockerfile`, `Makefile` (container targets), `config/config.yaml` (features, transformation, models, evaluation) | `src/pipeline/data_loader.py` |
-| Kieron | `src/models/random_forest.py`, `src/pipeline/feature_engineering.py` (threshold flags, rolling features, column dropping), `src/main.py` (choosing models with `--models`) | `run.sh`, `Makefile` (`train` targets), `config/config.yaml` (random forest settings) | `src/models/random_forest.py` |
-| Weixiang | `src/pipeline/preprocessing.py`, `src/models/logistic_regression.py` | `docker-compose.yaml` (first version), `config/config.yaml` (data, preprocessing and logistic regression settings) | `src/pipeline/preprocessing.py` |
+| Josh | `src/pipeline/data_loader.py`, `src/pipeline/transformation.py`, `src/models/base_model.py`, `src/models/gradient_boosting.py`, `src/evaluation/evaluate.py`, `src/utils/config_loader.py`, `src/utils/logger.py` (first version), `src/utils/jupyter_server_config.py`, `src/main.py` (pipeline steps and train/evaluate modes), part of `src/pipeline/feature_engineering.py` (column selection, binning) | `eda.ipynb`, `build/dev.Dockerfile`, `build/pipeline.Dockerfile`, `Makefile` (container targets), `config/config.yaml` (features, transformation, models, evaluation) | `src/pipeline/data_loader.py` |
+| Kieron | `src/pipeline/feature_engineering.py` (threshold flags, rolling features, column dropping), `src/models/random_forest.py`, `src/inference/predict.py`, `src/main.py` (model list, choosing models with `--models`) | `run.sh`, `inference/input.csv`, `Makefile` (`train` and `predict` targets), `config/config.yaml` (random forest and inference settings) | `src/pipeline/feature_engineering.py` |
+| Weixiang | `src/pipeline/preprocessing.py`, `src/models/logistic_regression.py`, `src/utils/run_tracker.py`, `src/utils/logger.py` (file logging), `src/main.py` (run logging, config snapshots, saving evaluation reports) | `docker-compose.yaml` (first version, `logs/` mount), `Makefile` (`logs` targets), `config/config.yaml` (data, preprocessing and logistic regression settings) | `src/pipeline/preprocessing.py` |
 
 ## 2. Project structure
 
@@ -47,8 +47,9 @@ Based on the git history (`git blame` for the current code). Each member walks t
 │   │   └── random_forest.py
 │   ├── evaluation/evaluate.py    metrics and feature importance on the test split
 │   ├── inference/predict.py      predicts new readings from a CSV with a saved model
-│   └── utils/                    config loader, logger and JupyterLab AI settings
+│   └── utils/                    config loader, logger, run tracker and JupyterLab AI settings
 ├── saved_models/                 trained model (.joblib)
+├── logs/                         run logs, config snapshots and evaluation reports (created on each run)
 ├── inference/                    input.csv to predict, predictions.csv is written here
 ├── build/                        Dockerfiles for the development and pipeline containers
 ├── eda.ipynb                     exploratory data analysis
