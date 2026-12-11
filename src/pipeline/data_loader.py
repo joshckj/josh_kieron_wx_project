@@ -1,16 +1,3 @@
-"""Data ingestion: build a SQLite database from the raw CSV and read it back.
-
-The CSV is loaded into SQLite once (``build_database``); every later run reads
-the data with SQL (``load``) instead of touching the CSV again.
-
-The build is safe against two problems:
-  * Interrupted builds: rows go into a temporary table that only replaces the
-    real table once every chunk has loaded, so a crash never leaves a
-    half-filled table behind.
-  * Stale data: the CSV's modified time and size are stored in a small
-    ``_build_info`` table, so the database is rebuilt automatically if the CSV
-    changes.
-"""
 import logging
 import sqlite3
 from contextlib import closing
@@ -21,229 +8,250 @@ import pandas as pd
 
 from src.utils.config_loader import PROJECT_ROOT
 
+# A message-writer named after this file, so log messages show where they came from.
 logger = logging.getLogger(__name__)
 
-# Small table that remembers which CSV version each data table was built from.
+# Name of the small "notes" table that remembers what the CSV looked like when we loaded it.
 BUILD_INFO_TABLE = "_build_info"
 
 
+# A "DataLoader" is a worker that loads the CSV into a database and reads it back out.
 class DataLoader:
-    """Ingests machine readings from a SQLite database.
 
-    Args:
-        csv_path: Path to the raw CSV file.
-        db_path: Path of the SQLite database file (created if missing).
-        table_name: Table that holds the readings.
-        chunksize: Rows per insert when building the database.
-        timestamp_column: Column parsed as datetime when loading.
-        required_columns: Columns that must exist in the dataset. ``load``
-            raises a ``ValueError`` listing any that are missing. Extra columns
-            are always allowed. Leave as None to skip the check.
-    """
-
+    # Runs once when a DataLoader is created; it only stores settings, so it returns nothing.
     def __init__(
         self,
+        # Where the raw CSV file is.
         csv_path: str,
+        # Where the database file is (or will be created).
         db_path: str,
+        # Name of the table inside the database; defaults to "machine_readings".
         table_name: str = "machine_readings",
+        # How many CSV rows to handle at a time; defaults to 20,000.
         chunksize: int = 20_000,
+        # Which column holds dates/times; defaults to "timestamp".
         timestamp_column: str = "timestamp",
+        # Columns that must exist; None means "don't check".
         required_columns: Optional[List[str]] = None,
     ) -> None:
-        # Turn the text paths into Path objects.
+        # Turn the plain-text CSV location into a proper "path" object Python can work with.
         csv_p = Path(csv_path)
+        # Do the same for the database location.
         db_p = Path(db_path)
-        # is_absolute() is True for a full path (e.g. "C:/data/x.csv" or "/app/x.csv"),
-        # which is kept as it is. A relative path (e.g. "data/x.csv") gets PROJECT_ROOT
-        # put in front, so it works from any folder ("/" joins Path pieces, not divide).
+        # A full address (e.g. "C:/data/x.csv") is kept; a short one gets the project folder
+        # put in front so it works wherever you run from.
         self.csv_path = csv_p if csv_p.is_absolute() else PROJECT_ROOT / csv_p
+        # Same full-or-short address rule for the database file.
         self.db_path = db_p if db_p.is_absolute() else PROJECT_ROOT / db_p
-        # These are stored as they are, for the other methods to use later.
+        # Remember the table name so other methods can use it later.
         self.table_name = table_name
+        # Remember how many rows to read per slice.
         self.chunksize = chunksize
+        # Remember which column holds the dates/times.
         self.timestamp_column = timestamp_column
-        # "None or []" gives [], so this is always a list (empty means skip the check).
+        # Remember the required columns; if none were given (None) use an empty list.
         self.required_columns = list(required_columns or [])
-        # Rows are loaded here first, then swapped in once the load succeeds.
+        # A scratch table name: data goes here first, and is swapped in only if all goes well.
         self._tmp_table = f"{table_name}_tmp"
 
+    # Lets you call DataLoader.from_config(...) directly, without making a loader first.
     @classmethod
     def from_config(cls, config: dict) -> "DataLoader":
-        """Create a loader from the ``data`` section of config.yaml.
-
-        This is an alternative constructor. ``@classmethod`` lets it be called on
-        the class (``DataLoader.from_config(config)``) before any object exists.
-
-        Args:
-            config: The full config dictionary (needs a ``data`` section).
-
-        Returns:
-            A new ``DataLoader`` built from the config values.
-        """
+        # Pull out just the "data" section of the settings (errors if it is missing).
         data_cfg = config["data"]
-        # cls is the class itself (DataLoader), so cls(...) creates a new object and
-        # runs __init__. .get(key, default) uses the default if the key is missing.
-        # Note the config key is "csv_chunksize" but the parameter is "chunksize".
+        # Build and return a ready-to-use DataLoader from those settings.
         return cls(
+            # Required setting: where the CSV is (errors if missing).
             csv_path=data_cfg["csv_path"],
+            # Required setting: where the database is (errors if missing).
             db_path=data_cfg["db_path"],
+            # Optional: table name, falling back to "machine_readings" if not in the settings.
             table_name=data_cfg.get("table_name", "machine_readings"),
+            # Optional: rows per slice (the settings call it "csv_chunksize"), default 20,000.
             chunksize=data_cfg.get("csv_chunksize", 20_000),
+            # Optional: date/time column name, default "timestamp".
             timestamp_column=data_cfg.get("timestamp_column", "timestamp"),
+            # Optional: required columns, or None if the settings don't list any.
             required_columns=data_cfg.get("required_columns"),
         )
 
-    # ------------------------------------------------------------------ #
-    # Helpers
-    # ------------------------------------------------------------------ #
+    # Checks if a table exists. Returns True if it's there, False if not.
     def _table_exists(self, conn: sqlite3.Connection, name: str) -> bool:
-        """Return True if a table called ``name`` exists in the database."""
-        # sqlite_master is SQLite's built-in list of everything in the database.
-        # "?" is a placeholder filled by (name,), the one-item tuple of values.
+        # Ask the database's built-in "contents page" whether a table with this name is listed.
+        # The "?" is filled in safely with the name, so odd characters can't break the query.
         row = conn.execute(
+            # The question being asked: "is there a table with this name?"
             "SELECT name FROM sqlite_master WHERE type='table' AND name=?",
+            # The name that replaces the "?" above.
             (name,),
+        # Take the first matching entry, or None if nothing matched.
         ).fetchone()
-        # fetchone() gives one row, or None if nothing matched.
+        # True -> the table is there (we found an entry). False -> it is not there.
         return row is not None
 
+    # Gets the CSV's "fingerprint". Returns a pair: (last edited time, size in bytes).
     def _csv_signature(self) -> tuple:
-        """Fingerprint of the CSV (modified time, size) used to detect changes."""
-        stat = self.csv_path.stat()  # file info from the operating system
-        # st_mtime = last modified time (seconds), st_size = size in bytes.
+        # Ask the operating system for the CSV's details (doesn't read the contents).
+        # Errors out if the CSV doesn't exist.
+        stat = self.csv_path.stat()
+        # Returns something like (1700000000.0, 52000). If either number changes later, the
+        # file has changed.
         return (stat.st_mtime, stat.st_size)
 
+    # Decides if the table is out of date. Returns True = rebuild it, False = reuse it.
     def _is_stale(self, conn: sqlite3.Connection) -> bool:
-        """Return True if the table is missing or was built from a different CSV."""
+        # Is our data table in the database at all? If not, there is nothing to reuse.
+        # Returns True (out of date) -> the table must be built from scratch.
         if not self._table_exists(conn, self.table_name):
             return True
+        # Is the "notes" table there? It records what the CSV looked like when we loaded it.
+        # Returns True (out of date) -> no notes means we can't trust the data, so rebuild.
         if not self._table_exists(conn, BUILD_INFO_TABLE):
-            return True  # built before we tracked the CSV, so rebuild to be safe
+            return True
 
-        # Get the CSV fingerprint saved at the last build (None if there is no record).
+        # Look up our saved notes: the CSV's last-edited time and file size from the last load.
+        # "row" is either that pair of values, or None if we never wrote notes for this table.
         row = conn.execute(
+            # Ask for the saved edit time and size for this table.
             f"SELECT csv_mtime, csv_size FROM {BUILD_INFO_TABLE} WHERE table_name=?",
+            # The table name that replaces the "?" above.
             (self.table_name,),
+        # Take the first matching entry, or None if there isn't one.
         ).fetchone()
-        # Stale if there is no record, or the saved fingerprint differs from the CSV now.
-        # "or" stops at the first True, so tuple(row) is never run when row is None.
+        # Compare the saved notes with the CSV as it is right now, and answer one of three ways:
+        #   True  -> no notes found (row is None), so rebuild.
+        #   True  -> notes exist but the edit time or size changed, so the CSV was modified: rebuild.
+        #   False -> notes match the CSV exactly, so nothing changed: reuse the table.
+        # (If row is None, Python stops early, so the second check is never run on empty data.)
         return row is None or tuple(row) != self._csv_signature()
 
+    # Checks the table has every required column. Returns nothing if fine; raises an error if not.
     def _validate_columns(self, conn: sqlite3.Connection) -> None:
-        """Raise a clear error if any required column is missing from the table.
-
-        Checks the table itself (not the query result), so a query that selects
-        only some columns still passes as long as the dataset has them all.
-        """
+        # No required columns were listed, so there is nothing to check.
+        # Returns None (nothing) and the check passes.
         if not self.required_columns:
             return
 
-        # PRAGMA table_info returns one row per column; index 1 is the name.
-        # fetchall() returns every row (one per column), not just the first.
+        # Ask the database to describe the table: one row per column (name, type, etc.).
+        # fetchall() collects all of those rows, not just the first one.
         rows = conn.execute(f'PRAGMA table_info("{self.table_name}")').fetchall()
-        # Set of the column names that exist, e.g. {"timestamp", "machine_id", ...}.
+        # Keep only the column names (the 2nd item in each row), e.g. {"timestamp", "machine_id"}.
         present = {row[1] for row in rows}
-        # Required columns that are not in the table (an empty list means all found).
+        # Make a list of required columns that are NOT in the table (empty list = none missing).
         missing = [col for col in self.required_columns if col not in present]
-        if missing:  # a non-empty list counts as True
+        # Something is missing: stop with a clear error naming the missing columns and the ones
+        # that do exist. Otherwise nothing happens: returns None and the check passes.
+        if missing:
             raise ValueError(
+                # First part of the error: which file and which columns are missing.
                 f"Dataset {self.csv_path} is missing required column(s): {missing}. "
+                # Second part: the columns that were found, in A-Z order, to help spot typos.
                 f"Columns found: {sorted(present)}"
             )
 
+    # Copies the CSV into the scratch table. Returns the number of rows loaded (a whole number).
     def _load_csv_into_tmp(self, conn: sqlite3.Connection) -> int:
-        """Stream the CSV into the temporary table chunk by chunk.
-
-        Returns the number of rows loaded.
-        """
-        conn.execute(f'DROP TABLE IF EXISTS "{self._tmp_table}"')  # clear leftovers
-        rows = 0  # running total of rows loaded
-        # With chunksize, read_csv gives DataFrames of up to chunksize rows at a time,
-        # so the whole CSV is never held in memory at once.
+        # Delete any half-finished scratch table left behind by an earlier failed run.
+        conn.execute(f'DROP TABLE IF EXISTS "{self._tmp_table}"')
+        # A counter for how many rows we've loaded so far, starting at zero.
+        rows = 0
+        # Read the CSV in slices (e.g. 20,000 rows at a time) instead of all at once,
+        # so a huge file doesn't use up all the computer's memory.
         for chunk in pd.read_csv(self.csv_path, chunksize=self.chunksize):
-            # pandas commits once per chunk, which keeps inserts fast.
-            # if_exists="append" creates the table on the first chunk, then adds rows.
-            # index=False stops the DataFrame row numbers being saved as a column.
+            # Write this slice into the scratch table. "append" creates the table on the first
+            # slice and adds to it after. index=False skips pandas' extra row-number column.
             chunk.to_sql(self._tmp_table, conn, if_exists="append", index=False)
-            rows += len(chunk)  # len(chunk) = number of rows in this chunk
+            # Add this slice's row count to the running total.
+            rows += len(chunk)
+        # Returns the total number of rows loaded, e.g. 150000 (0 if the CSV had no data rows).
         return rows
 
+    # Swaps the scratch table in as the real one. Returns nothing; raises an error if it fails.
     def _swap_in_tmp(self, conn: sqlite3.Connection) -> None:
-        """Replace the real table with the temporary one in a single transaction."""
-        # BEGIN starts a transaction: the steps below all succeed or all get undone.
+        # Start an "all or nothing" bundle: the steps below either all happen or none do.
         conn.execute("BEGIN")
+        # Try the steps; if any fails, jump to the "except" part below.
         try:
-            # 1. Remove the old table, 2. give the temporary table the real name.
+            # Step 1: throw away the old table, if there is one.
             conn.execute(f'DROP TABLE IF EXISTS "{self.table_name}"')
+            # Step 2: rename the freshly loaded scratch table so it takes the real name.
             conn.execute(f'ALTER TABLE "{self._tmp_table}" RENAME TO "{self.table_name}"')
-            # 3. Make the record-keeping table if it does not exist yet.
+            # Step 3: create the "notes" table (CSV edit time and size) if it isn't there yet.
             conn.execute(
+                # Make the notes table only if it doesn't already exist.
                 f"CREATE TABLE IF NOT EXISTS {BUILD_INFO_TABLE} "
+                # Its three columns: table name, CSV edit time, CSV size.
                 "(table_name TEXT PRIMARY KEY, csv_mtime REAL, csv_size INTEGER)"
             )
-            # 4. Save the CSV fingerprint. "*" unpacks (mtime, size) into two values, so
-            # the three "?" get (table name, mtime, size). REPLACE overwrites an old row.
+            # Step 4: write down the CSV's current edit time and size, replacing any older note.
+            # (These notes are what _is_stale checks next time.)
             conn.execute(
+                # Save one note, replacing the old one for this table if it exists.
                 f"INSERT OR REPLACE INTO {BUILD_INFO_TABLE} VALUES (?, ?, ?)",
+                # The three values for the "?"s: table name, then the CSV's edit time and size.
                 (self.table_name, *self._csv_signature()),
             )
-            conn.execute("COMMIT")  # make all four steps permanent
+            # All four steps worked: save them for good. Returns None (nothing).
+            conn.execute("COMMIT")
+        # Something above failed.
         except Exception:
-            conn.execute("ROLLBACK")  # keep the old table if the swap fails
+            # Undo every step so the old table stays untouched.
+            conn.execute("ROLLBACK")
+            # Pass the error up so the caller knows. Nothing is returned; the error is raised.
             raise
 
-    # ------------------------------------------------------------------ #
-    # Public API
-    # ------------------------------------------------------------------ #
+    # Loads the CSV into the database if needed. Returns nothing; raises an error if it fails.
     def build_database(self, overwrite: bool = False) -> None:
-        """Load the CSV into the SQLite table.
-
-        Skipped when the table already exists and the CSV has not changed,
-        unless ``overwrite`` is True.
-
-        Raises:
-            FileNotFoundError: If the CSV does not exist.
-        """
+        # No CSV file means nothing to load: stop with an error. Otherwise carry on.
         if not self.csv_path.exists():
             raise FileNotFoundError(f"CSV not found: {self.csv_path}")
 
+        # Make sure the folder for the database file exists (create it if not; fine if it does).
         self.db_path.parent.mkdir(parents=True, exist_ok=True)
 
-        # closing() makes sure the file is released (matters on Windows).
+        # Open the database, and guarantee it is closed afterwards (Windows locks open files).
         with closing(sqlite3.connect(self.db_path)) as conn:
+            # Skip the work if we weren't told to force a rebuild AND the data is still current.
             if not overwrite and not self._is_stale(conn):
+                # Say so in the log: the existing table is being reused.
                 logger.info("Table '%s' is up to date, skipping build.", self.table_name)
+                # Returns None (nothing): there is nothing left to do.
                 return
 
+            # Try the build; if any step fails, jump to the "except" part below.
             try:
+                # Load the CSV into the scratch table and remember how many rows went in.
                 rows = self._load_csv_into_tmp(conn)
+                # Swap the scratch table in as the real one.
                 self._swap_in_tmp(conn)
+            # Something went wrong during the build.
             except Exception:
-                # Drop the partial table so the next run starts clean.
+                # Delete the half-built scratch table so the next run starts clean.
                 conn.execute(f'DROP TABLE IF EXISTS "{self._tmp_table}"')
+                # Pass the error up. Nothing is returned; the error is raised.
                 raise
+            # Success: note how many rows went in. Returns None (nothing).
             logger.info("Loaded %d rows into %s.", rows, self.db_path)
 
+    # Reads the data out of the database. Returns a table (DataFrame) of rows and columns.
     def load(self, query: Optional[str] = None) -> pd.DataFrame:
-        """Read readings from SQLite into a DataFrame.
-
-        Args:
-            query: Optional SQL to run. Defaults to selecting the whole table.
-
-        Raises:
-            ValueError: If a required column is missing from the dataset.
-        """
-        self.build_database()  # no-op if the database is already up to date
-        # "query or ..." uses the default query when query is None.
+        # Make sure the database is built and current first (does nothing if it already is).
+        self.build_database()
+        # If no custom SQL was given, use "get everything from the table".
         query = query or f'SELECT * FROM "{self.table_name}"'
+        # Open the database, and guarantee it is closed afterwards.
         with closing(sqlite3.connect(self.db_path)) as conn:
-            self._validate_columns(conn)  # fail early with a clear message
-            df = pd.read_sql_query(query, conn)  # run the SQL, get a DataFrame
+            # Stop early with a clear error if required columns are missing (else carry on).
+            self._validate_columns(conn)
+            # Run the SQL and get the results as a table (DataFrame) of rows and columns.
+            df = pd.read_sql_query(query, conn)
 
-        # SQLite stores timestamps as text, so convert back to datetime.
-        # The "in df.columns" check skips this if a custom query left the column out.
+        # SQLite keeps dates as plain text, so turn that column back into real dates/times.
+        # Skipped if a custom query left the timestamp column out.
         if self.timestamp_column in df.columns:
+            # Convert the text in that column into real date/time values.
             df[self.timestamp_column] = pd.to_datetime(df[self.timestamp_column])
-        # df.shape is (rows, columns); "*" unpacks it into the two %d placeholders.
+        # Log the table's size, e.g. "Loaded 150000 rows, 12 columns."
         logger.info("Loaded %d rows, %d columns.", *df.shape)
+        # Returns the DataFrame (empty, but with column names, if the query matched no rows).
         return df
