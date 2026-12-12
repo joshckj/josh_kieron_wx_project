@@ -82,7 +82,7 @@ feature_engineering:
 # transformation: fitted on the TRAIN split only (used by transformation.py)
 # -----------------------------------------------------------------------------
 transformation:
-  imputer_strategy: median                   # "mean", "median", or "most_frequent"
+  imputer_strategy: sample                   # "sample" (random known value, keeps the shape), "mean", "median", or "most_frequent"
   add_missing_indicator: false               # add binary missingness indicator columns
   scaler: standard                           # "standard", "minmax", "robust", or "none". Only Logistic Regression uses it: the tree models set scaler_override = "none" in their class (EDA Step 5.3)
   encode_machine_id: false                   # true = one-hot encode machine_id; false = drop it
@@ -95,7 +95,7 @@ models:
   scoring: balanced_accuracy                 # "balanced_accuracy", "f1", "recall", "precision", "roc_auc", or "average_precision" (target is imbalanced, ~20% positive)
   random_state: 42
   tuning:
-    enabled: false
+    enabled: true
     method: random                           # "grid" or "random"
     n_iter: 10                               # random search only
 
