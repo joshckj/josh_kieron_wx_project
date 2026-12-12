@@ -27,6 +27,7 @@ from sklearn.ensemble import HistGradientBoostingClassifier
 
 from src.models.base_model import BaseModel
 
+# Writes status messages that show which file they came from.
 logger = logging.getLogger(__name__)
 
 
@@ -34,6 +35,7 @@ class GradientBoostingModel(BaseModel):
     """Gradient Boosting classifier with the shared ``BaseModel`` interface."""
 
     #: Key of this model under ``models:`` in config.yaml.
+    # BaseModel.from_config uses this name to find the right settings section.
     name = "gradient_boosting"
 
     #: Trees do not need scaled inputs, so the scaler is switched off.
@@ -47,4 +49,7 @@ class GradientBoostingModel(BaseModel):
                 ``max_iter``, ``max_depth`` and ``class_weight``). In a search,
                 scikit-learn sets them on the estimator directly.
         """
+        # The histogram version groups each feature into bins, which is much faster than
+        # the older GradientBoostingClassifier on 100,000 rows. random_state makes the
+        # result repeatable, and "**params" passes every setting from config.yaml.
         return HistGradientBoostingClassifier(random_state=self.random_state, **params)

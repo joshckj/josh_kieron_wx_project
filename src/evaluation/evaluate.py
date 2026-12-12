@@ -33,8 +33,10 @@ from sklearn.metrics import (
     roc_auc_score,
 )
 
+# Writes status messages that show which file they came from.
 logger = logging.getLogger(__name__)
 
+# Probability cut-offs shown in the threshold table.
 DEFAULT_THRESHOLDS = (0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9)
 
 
@@ -58,10 +60,13 @@ class Evaluator:
         permutation_scoring: str = "average_precision",
         random_state: int = 42,
     ) -> None:
+        # Check the settings first, so a bad value fails with a clear message.
+        # "0.0 < x < 1.0" is a chained comparison: both parts must be True.
         if not 0.0 < threshold < 1.0:
             raise ValueError(f"threshold must be between 0 and 1, got {threshold}.")
         if permutation_repeats < 1:
             raise ValueError("permutation_repeats must be at least 1.")
+        # Keep the settings for the other methods to use.
         self.threshold = threshold
         self.permutation_repeats = permutation_repeats
         self.permutation_scoring = permutation_scoring
@@ -70,13 +75,21 @@ class Evaluator:
     @classmethod
     def from_config(cls, config: Dict[str, Any]) -> "Evaluator":
         """Create an ``Evaluator`` from the ``evaluation`` section of config.yaml."""
+        # .get(key, default) uses the default if the section or key is missing.
         eval_cfg = config.get("evaluation", {})
+        # The shuffling seed is shared with the models, so one seed controls the run.
         return cls(
             threshold=float(eval_cfg.get("threshold", 0.5)),
             permutation_repeats=int(eval_cfg.get("permutation_repeats", 5)),
             permutation_scoring=eval_cfg.get("permutation_scoring", "average_precision"),
             random_state=int(config.get("models", {}).get("random_state", 42)),
         )
+
+    @staticmethod
+    def _probabilities(model: Any, X: pd.DataFrame) -> np.ndarray:
+        """Return the model's predicted probability of "maintenance required" per row."""
+        # predict_proba gives one column per class; column 1 is the "Yes" class.
+        return model.predict_proba(X)[:, 1]
 
     # ------------------------------------------------------------------ #
     # Metrics
@@ -92,8 +105,12 @@ class Evaluator:
             Dict with accuracy, balanced_accuracy, precision, recall, f1,
             roc_auc, pr_auc and the confusion matrix counts tn, fp, fn, tp.
         """
+        # A probability at or above the threshold becomes a "Yes" (1), anything below "No" (0).
         y_pred = (y_proba >= self.threshold).astype(int)
+        # Count the four outcomes. labels=[0, 1] keeps the order even if one class is missing.
         tn, fp, fn, tp = confusion_matrix(y_true, y_pred, labels=[0, 1]).ravel()
+        # zero_division=0 gives 0 instead of an error when a model flags no readings.
+        # ROC-AUC and PR-AUC use the probabilities, so they do not depend on the threshold.
         return {
             "accuracy": float(accuracy_score(y_true, y_pred)),
             "balanced_accuracy": float(balanced_accuracy_score(y_true, y_pred)),
@@ -116,9 +133,11 @@ class Evaluator:
         y_proba: Optional[np.ndarray] = None,
     ) -> Dict[str, float]:
         """Score a fitted ``BaseModel`` on ``X`` and ``y`` (usually the test split)."""
+        # Reuse probabilities that were already calculated, otherwise predict them now.
         if y_proba is None:
-            y_proba = model.predict_proba(X)[:, 1]
+            y_proba = self._probabilities(model, X)
         scores = self.metrics(y, y_proba)
+        # One summary line in the log. getattr falls back to "model" if there is no name.
         logger.info(
             "%s (threshold %.2f): recall %.3f | precision %.3f | F1 %.3f | "
             "PR-AUC %.3f | ROC-AUC %.3f | balanced accuracy %.3f",
@@ -150,7 +169,8 @@ class Evaluator:
         (higher recall) but gives more false alarms (lower precision).
         """
         if y_proba is None:
-            y_proba = model.predict_proba(X)[:, 1]
+            y_proba = self._probabilities(model, X)
+        # One row per cut-off: apply it to the probabilities, then score the result.
         rows = []
         for cutoff in thresholds:
             y_pred = (y_proba >= cutoff).astype(int)
@@ -160,9 +180,11 @@ class Evaluator:
                     "precision": precision_score(y, y_pred, zero_division=0),
                     "recall": recall_score(y, y_pred, zero_division=0),
                     "f1": f1_score(y, y_pred, zero_division=0),
+                    # How many readings this cut-off would send to the maintenance team.
                     "flagged": int(y_pred.sum()),
                 }
             )
+        # Use the cut-off as the row label so the table reads top to bottom.
         return pd.DataFrame(rows).set_index("threshold")
 
     # ------------------------------------------------------------------ #
@@ -184,6 +206,9 @@ class Evaluator:
         Returns:
             Series of the mean score drop per column, largest first.
         """
+        # The whole pipeline is shuffled, so the importance is measured on the raw
+        # input columns (before imputing and scaling). Each column is shuffled
+        # n_repeats times and the score drop is averaged.
         result = permutation_importance(
             model.pipeline,
             X,
@@ -193,6 +218,7 @@ class Evaluator:
             random_state=self.random_state,
             n_jobs=-1,
         )
+        # Label each score with its column name, biggest drop first.
         importance = pd.Series(result.importances_mean, index=X.columns)
         return importance.sort_values(ascending=False)
 
@@ -214,17 +240,21 @@ class Evaluator:
             thresholds: Output of ``threshold_table``.
             importance: Output of ``feature_importance``.
         """
+        # Pull the four confusion matrix counts out of the metrics dict.
         tn, fp, fn, tp = (metrics[key] for key in ("tn", "fp", "fn", "tp"))
+        # The share of "Yes" readings gives the "always predict No" baselines.
         total = tn + fp + fn + tp
         yes_share = (tp + fn) / total
         line = "=" * 64
 
+        # The report is built as a list of text lines, then joined at the end.
         lines = [
             line,
             f"EVALUATION REPORT: {model_name} (test split, threshold {self.threshold:.2f})",
             line,
             "Metrics for the 'maintenance required' (Yes) class:",
         ]
+        # One line per metric: the label shown, then the key in the metrics dict.
         for label, key in [
             ("Recall", "recall"),
             ("Precision", "precision"),
@@ -235,10 +265,12 @@ class Evaluator:
             ("Accuracy", "accuracy"),
         ]:
             lines.append(f"  {label:<20}{metrics[key]:.3f}")
+        # Show what a model that always says "No" would score, so the numbers have context.
         lines.append(
             f"  (always predicting No gives accuracy {1 - yes_share:.3f} "
             f"and PR-AUC {yes_share:.3f})"
         )
+        # Plain-language summary, the confusion matrix, the threshold table and the importance.
         lines += [
             "",
             f"Found {tp} of {tp + fn} readings that need maintenance, with {fp} false alarms.",
