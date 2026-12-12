@@ -2,9 +2,21 @@
 
 [Back to README](../README.md)
 
+## Before you start
+
+| You need | For |
+| --- | --- |
+| Docker Desktop, running | Running the pipeline and the development environment in containers (recommended) |
+| Python 3.11 and `pip install -r requirements.txt` | Running without Docker (the containers use the same Python version and the same package versions) |
+| GNU `make` (Linux, macOS, WSL) | Optional. Every `make` command has a `docker compose` or `docker` equivalent for Windows PowerShell below |
+
+The dataset (`data/proj_machine_readings.csv`) is in the repository, so nothing needs to be downloaded.
+
 ## How to run the pipeline
 
 Every setting is in `config/config.yaml`. Change it and run again, no code edits are needed.
+
+**What a run does.** It loads the data, cleans it, builds the features, splits the rows, then trains, tunes, evaluates and saves all three models (the steps are listed at the top of `src/main.py`). It prints an evaluation report for each model and writes the models to `saved_models/`. Hyper-parameter tuning is on (`models.tuning.enabled: true` in `config/config.yaml`), so training all three models takes about 3 to 4 minutes. Set it to `false` for a faster run with the settings in the config.
 
 ### With Docker (recommended)
 
@@ -62,11 +74,15 @@ python -m src.main --mode evaluate --models random_forest       # evaluate only 
 
 If you get "permission denied", run `chmod +x run.sh` once, or use `bash run.sh`.
 
+### What you should see
+
+For each model the run prints a report with recall, precision, F1, PR-AUC, the confusion matrix, precision and recall at thresholds from 0.1 to 0.9, and the feature importance. The last lines say where the models were saved. At the default threshold of 0.5, all three models should score a recall of about 0.41 and a precision of 0.99 or higher (see [METRICS.md](METRICS.md) for the exact results and what they mean). The same reports are written to `logs/evaluations/`.
+
 ### Predicting new readings
 
 `src/inference/predict.py` loads a saved model and predicts `maintenance_required` for new readings. Train the models first (any command above), because it uses the files in `saved_models/`.
 
-**Input.** A CSV with one reading per row and these columns: `timestamp`, `machine_id`, `temperature`, `vibration`, `humidity`, `pressure`, `energy_consumption`. These are the same columns as the dataset, without the target and the five derived columns. `inference/input.csv` is an example with 6 rows. A blank `temperature` is allowed (it is filled with the median from training), and a negative `vibration` is converted with `abs()`, the same as in training. If the file also has the derived columns or `maintenance_required`, they are ignored.
+**Input.** A CSV with one reading per row and these columns: `timestamp`, `machine_id`, `temperature`, `vibration`, `humidity`, `pressure`, `energy_consumption`. These are the same columns as the dataset, without the target and the five derived columns. `inference/input.csv` is an example with 6 rows. A blank `temperature` is allowed (it is filled with a random draw from the training temperatures), and a negative `vibration` is converted with `abs()`, the same as in training. If the file also has the derived columns or `maintenance_required`, they are ignored.
 
 **Output.** `inference/predictions.csv`: the input columns plus two new ones.
 
@@ -100,6 +116,7 @@ make logs             # view the latest execution log
 make logs-config      # view the latest config.yaml snapshot
 make logs-eval        # view the latest evaluation report
 ```
+
 ## How to start the development environment
 
 The development container runs JupyterLab so `eda.ipynb` can be opened and run in the browser.
@@ -111,6 +128,27 @@ make full-dev
 Open the `http://127.0.0.1:8888` link printed in the terminal (it includes the access token). The project folder is mounted at `/app`, so saved changes to the notebook are written to your computer. Press Ctrl+C to stop.
 
 `make build-dev` only builds the image and `make run-dev` only starts it.
+
+On Windows PowerShell without `make`, run the same two steps (from the project root):
+
+```powershell
+docker build -f build/dev.Dockerfile -t egt309_dev .
+docker run --rm -p 8888:8888 -v "${PWD}:/app" egt309_dev
+```
+
+Add `--env-file config/.env` to the `docker run` command to use the AI assistant below.
+
+### Reproducing the experiments behind the model choices
+
+`experiments/model_comparison.py` produces the numbers in [MODELS.md](MODELS.md) for the models that are not in the pipeline and for the choice of tuning metric. It uses the same cleaning, features, split and transformation as the pipeline, and saves nothing. It needs the development packages (`requirements-dev.txt`, or the development container). It takes several minutes.
+
+```bash
+python -m experiments.model_comparison                  # both experiments
+python -m experiments.model_comparison --only others    # only the models that are not in the pipeline
+python -m experiments.model_comparison --only scoring   # only the tuning metric
+```
+
+With Docker, build the development image first (see above), then run the command in a new container: `docker run --rm -v "${PWD}:/app" egt309_dev python -m experiments.model_comparison`.
 
 ### AI assistant in JupyterLab (optional)
 

@@ -44,8 +44,10 @@ from src.pipeline.transformation import Transformation
 from src.utils.config_loader import PROJECT_ROOT, load_config
 from src.utils.logger import setup_logging
 
+# Writes status messages that show which file they came from.
 logger = logging.getLogger(__name__)
 
+# Output folders, built from the project root so they work from any directory.
 SAVED_MODELS_DIR = PROJECT_ROOT / "saved_models"
 REPORTS_DIR = PROJECT_ROOT / "logs" / "evaluations"
 
@@ -70,6 +72,7 @@ def load_saved_model(path: Path):
     Args:
         path: Location of the ``.joblib`` file written by train mode.
     """
+    # Fail early with the fix in the message, instead of a vague joblib error later.
     if not path.exists():
         raise FileNotFoundError(
             f"No saved model found at {path}. "
@@ -95,14 +98,17 @@ def run(
     Returns:
         One result dict per model, keyed by model name (see ``run_model``).
     """
+    # Check the inputs first, so a typo stops the run before any data is loaded.
     if mode not in MODES:
         raise ValueError(f"Invalid mode '{mode}'. Expected one of {list(MODES)}.")
     model_classes = select_models(model_names)
 
+    # Read the config, then start logging with the level it asks for (INFO by default).
     config = load_config(config_path)
     setup_logging(config.get("logging", {}).get("level", "INFO"))
     logger.info("Mode: %s; models: %s", mode, [m.name for m in model_classes])
 
+    # Each step builds itself from its own section of config.yaml, so no setting is hard-coded.
     loader = DataLoader.from_config(config)
     preprocessor = Preprocessor.from_config(config)
     engineer = FeatureEngineer.from_config(config)
@@ -113,7 +119,7 @@ def run(
     cleaned = preprocessor.clean(raw)
     featured = engineer.transform(cleaned)
 
-    # 4. Split before anything is fitted.
+    # 4. Split before anything is fitted, so the test rows never influence the training.
     X_train, X_test, y_train, y_test = preprocessor.split(featured)
     logger.info(
         "Split: train %s, test %s; positive rate train %.3f, test %.3f.",
@@ -125,6 +131,7 @@ def run(
 
     models_cfg = config.get("models", {})
 
+    # Only runs when the log level is DEBUG, because it fits the transformation an extra time.
     if mode == "train" and logger.isEnabledFor(logging.DEBUG):
         # 5. Optional debug check: fit the transformation on train only.
         transformer = transformation.build()
@@ -140,6 +147,7 @@ def run(
         logger.debug("Model input columns: %s", list(train_ready.columns))
 
     # 6-8. Train (or load), evaluate and save each model on the same split.
+    # One evaluator and one split are shared, so the models are compared fairly.
     evaluator = Evaluator.from_config(config)
     results: Dict[str, Dict[str, Any]] = {}
     for model_cls in model_classes:
@@ -159,11 +167,14 @@ def select_models(model_names: Optional[Sequence[str]] = None) -> List[Type[Base
     Args:
         model_names: Names from ``MODEL_NAMES``. ``None`` or empty selects all models.
     """
+    # No names given means run everything.
     if not model_names:
         return list(MODEL_CLASSES)
+    # Set difference: the names asked for that are not real models.
     unknown = sorted(set(model_names) - set(MODEL_NAMES))
     if unknown:
         raise ValueError(f"Unknown model(s) {unknown}. Expected any of {list(MODEL_NAMES)}.")
+    # Filter MODEL_CLASSES (not model_names), so the order is always the same.
     return [model_cls for model_cls in MODEL_CLASSES if model_cls.name in model_names]
 
 
@@ -190,6 +201,7 @@ def run_model(
         Dict with the model, its CV scores (``None`` in evaluate mode), test
         metrics, threshold table and feature importance.
     """
+    # Each model saves to its own file, named after the model.
     model_path = SAVED_MODELS_DIR / f"{model.name}.joblib"
     scores = None
 
@@ -210,7 +222,8 @@ def run_model(
         model.pipeline = load_saved_model(model_path)
         logger.info("Loaded the saved %s from %s (no training).", model.name, model_path)
 
-    # 7. Evaluate on the test split (compute predicted probabilities once).
+    # 7. Evaluate on the test split (compute predicted probabilities once and reuse them
+    #    for the metrics and the threshold table, instead of predicting three times).
     y_proba = model.predict_proba(X_test)[:, 1]
     metrics = evaluator.evaluate(model, X_test, y_test, y_proba=y_proba)
     importance = evaluator.feature_importance(model, X_test, y_test)
@@ -241,6 +254,7 @@ def save_evaluation_report(
     reports_dir: Path = REPORTS_DIR,
 ) -> None:
     """Save the text report, metrics JSON, and threshold table to ``logs/evaluations/``."""
+    # Create the folder if needed, then write three files per model: text, JSON and CSV.
     reports_dir.mkdir(parents=True, exist_ok=True)
     (reports_dir / f"{model_name}_report.txt").write_text(report, encoding="utf-8")
     (reports_dir / f"{model_name}_metrics.json").write_text(
@@ -252,6 +266,7 @@ def save_evaluation_report(
 
 def parse_args(argv: Optional[Sequence[str]] = None) -> argparse.Namespace:
     """Read the command line options."""
+    # argparse builds the --help text and rejects invalid values (for example a wrong mode).
     parser = argparse.ArgumentParser(description="Run the maintenance prediction pipeline.")
     parser.add_argument(
         "--mode",
@@ -275,6 +290,7 @@ def parse_args(argv: Optional[Sequence[str]] = None) -> argparse.Namespace:
     return parser.parse_args(argv)
 
 
+# Runs only when started as "python -m src.main", not when another file imports this one.
 if __name__ == "__main__":
     args = parse_args()
     run(args.config, args.mode, args.models)

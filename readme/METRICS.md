@@ -27,24 +27,58 @@ A reading is predicted "Yes" when the predicted probability is at or above `eval
 
 | Model | Recall | Precision | F1 | PR-AUC | Balanced accuracy | Readings found (of 3,939) | False alarms (of 16,061) |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| Logistic Regression | 0.407 | 0.999 | 0.579 | 0.597 | 0.704 | 1,604 | 2 |
-| Gradient Boosting | 0.409 | 0.976 | 0.576 | 0.614 | 0.703 | 1,611 | 39 |
-| Random Forest | 0.407 | 0.996 | 0.578 | 0.615 | 0.703 | 1,604 | 6 |
+| Logistic Regression | 0.407 | 0.999 | 0.579 | 0.599 | 0.704 | 1,604 | 2 |
+| Gradient Boosting | 0.407 | 0.999 | 0.579 | 0.583 | 0.704 | 1,604 | 2 |
+| Random Forest | 0.407 | 0.991 | 0.578 | 0.600 | 0.703 | 1,605 | 14 |
+
+These are the saved models in `saved_models/`: trained with hyper-parameter tuning on (`models.tuning.enabled: true`, 10 random-search tries scored with `balanced_accuracy`) and with the random-draw imputation of `temperature`. A rerun with the same seeds gives the same numbers.
 
 All three models beat the baselines by a wide margin (PR-AUC about 0.6 against 0.197), and all three reach almost the same recall and precision at the 0.5 threshold. The EDA explains why:
 
 - The test split has 1,606 readings at or above 90 °C or 80 mm/s. Almost all of them need maintenance, and these are the readings every model flags. At the 0.5 threshold, all three models have in effect learned the rule that the EDA found.
 - The other 2,335 readings that need maintenance are below both cut-offs. For these, the sensor values are the same as for the readings that need no maintenance (EDA Step 4.3, Insight 10), so no model can separate them with the sensors alone. A recall of about 0.41 is the limit of what the sensors can show, not a sign that the models are poorly built. The derived columns would raise it, but they leak the target ([FINDINGS.md](FINDINGS.md)).
 
-The models differ when the threshold is lowered to 0.4:
+The models differ a little when the threshold is lowered to 0.4:
 
 | Model | Recall | Precision | Readings flagged |
 | --- | --- | --- | --- |
-| Logistic Regression | 0.407 | 0.999 | 1,606 |
-| Gradient Boosting | 0.548 | 0.432 | 4,995 |
-| Random Forest | 0.539 | 0.458 | 4,635 |
+| Logistic Regression | 0.408 | 0.999 | 1,608 |
+| Gradient Boosting | 0.423 | 0.828 | 2,012 |
+| Random Forest | 0.430 | 0.780 | 2,172 |
 
-Logistic Regression gives every reading below both cut-offs almost the same probability (0.34 to 0.39), so it can only flag all of them or none of them. The tree models give these readings different probabilities. Lowering the threshold to 0.4 lets them catch about 520 to 550 more of the readings that need maintenance, at the cost of about 2,500 to 2,800 more false alarms.
+Logistic Regression gives every reading below both cut-offs almost the same probability, so it can only flag all of them or none of them: at 0.3 it flags all 20,000 readings. The tree models give these readings different probabilities, so at 0.4 they catch 60 to 80 more of the readings that need maintenance, at the cost of 400 to 560 more false alarms. The gain is small because the tuned models are small (see "The tuning metric" below).
+
+## The tuning metric
+
+Tuning and cross-validation are scored with `balanced_accuracy` (`models.scoring` in `config/config.yaml`), because it cannot be gamed by flagging everything or nothing (see the table above). We checked what changes if the search is scored with PR-AUC (`average_precision`) instead (`python -m experiments.model_comparison --only scoring`, test split, threshold 0.5):
+
+| Model | Tuned with | Recall | Precision | PR-AUC | Settings chosen |
+| --- | --- | --- | --- | --- | --- |
+| Logistic Regression | balanced accuracy | 0.407 | 0.999 | 0.599 | `C` 0.01, lbfgs |
+| Logistic Regression | PR-AUC | 0.407 | 0.999 | 0.599 | `C` 0.01, liblinear |
+| Gradient Boosting | balanced accuracy | 0.407 | 0.999 | 0.583 | learning rate 0.03, 100 iterations, depth 3 |
+| Gradient Boosting | PR-AUC | 0.407 | 0.999 | **0.601** | learning rate 0.1, 100 iterations, depth 3 |
+| Random Forest | balanced accuracy | 0.407 | 0.991 | 0.600 | 100 trees, depth 10, leaf 1 |
+| Random Forest | PR-AUC | 0.411 | 0.957 | 0.600 | 400 trees, depth 6, leaf 50 |
+
+- **Balanced accuracy cannot separate the candidates here.** At the 0.5 threshold, every setting that learns the 90 °C / 80 mm/s rule reaches the same balanced accuracy (0.703 to 0.704), so the search picks among tied settings. For Gradient Boosting it picked the slowest-learning model in the grid (learning rate 0.03), which ranks the other readings worst (PR-AUC 0.583).
+- **PR-AUC separates them.** Scoring the search with it raises the PR-AUC of Gradient Boosting from 0.583 to 0.601. It makes no difference to Logistic Regression, and Random Forest keeps the same PR-AUC with a smaller, more regular forest (depth 6, at least 50 readings per leaf) at the cost of some precision (0.957).
+- **Recall does not change with the metric** (0.407 to 0.411), because the sensors limit it (see above).
+- **Decision.** The pipeline keeps `balanced_accuracy`, which is the metric argued for in this document, and the results above are the saved models. Changing `models.scoring` to `average_precision` in `config/config.yaml` is all that is needed to switch, with no code change. If the aim is the best ranking of the readings, PR-AUC is the better tuning metric.
+
+## Imputation and the scores
+
+Before the random draw, the null temperatures were filled with the median. The PR-AUC of the tree models was higher then, and the cause is the imputer, not the retraining (`python -m experiments.model_comparison` uses the same split; tuning off, test split, threshold 0.5):
+
+| Imputer of `temperature` | Logistic Regression | Gradient Boosting | Random Forest |
+| --- | --- | --- | --- |
+| Median | 0.597 | 0.614 | 0.615 |
+| Random draw (the saved models) | 0.599 | 0.599 | 0.601 |
+| Random draw + "was missing" column | 0.615 | 0.615 | 0.614 |
+
+- **Why the median scored higher.** Every null temperature became exactly 75.09, so the trees could pick the filled rows out and treat them as "temperature unknown". That is useful: the unknown rows contain the breaches that could not be seen (19.4% of the null rows need maintenance, against 13.9% of the known readings below 90 °C). The random draw spreads the filled rows over the whole range, which removes the spike but also removes this hidden flag.
+- **The fix keeps both.** A "was missing" column (`transformation.add_missing_indicator: true`) gives the models the same information openly, and it is known when a new reading arrives, so it is not leakage. With it, the random draw scores 0.614 to 0.615 on all three models, as high as the median did, and the distribution keeps its shape. The cost is some precision for the tree models (Gradient Boosting 0.935, Random Forest 0.982) and a slightly higher recall (0.410 to 0.415).
+- **Not applied yet.** The saved models and the results in this document use the random draw without the missing column, which is the current setting in `config/config.yaml`.
 
 ## Which features contribute most
 
@@ -52,12 +86,12 @@ The problem statement asks which features contribute most to `maintenance_requir
 
 | Feature | Logistic Regression | Random Forest | Gradient Boosting |
 | --- | --- | --- | --- |
-| `temperature` | 0.001 | **0.143** | 0.016 |
-| `temperature_over_90` | **0.310** | 0.011 | **0.137** |
-| `vibration` | 0.000 | 0.024 | 0.002 |
-| `vibration_over_80` | 0.076 | 0.004 | 0.029 |
-| `humidity`, `pressure`, `energy_consumption` | 0.001 or less | 0.001 or less | 0.001 or less |
+| `temperature` | 0.003 | 0.012 | 0.000 |
+| `temperature_over_90` | **0.284** | **0.162** | **0.195** |
+| `vibration` | 0.000 | 0.024 | 0.000 |
+| `vibration_over_80` | 0.076 | 0.002 | 0.089 |
+| `humidity`, `pressure`, `energy_consumption` | 0.002 or less | 0.004 or less | 0.002 or less |
 
-- **Temperature is the most important feature, and vibration is second, in all three models.** Each model takes the information from either the raw sensor or its flag. Logistic Regression needs the flag. Random Forest uses the raw value, because it finds the cut-off itself. Once one of the two is used, the other adds little, because they hold the same information.
+- **Temperature is the most important feature, and vibration is second, in all three models.** Each model takes the information from either the raw sensor or its flag, and once one of the two is used, the other adds little because they hold the same information. Logistic Regression and Gradient Boosting rely on the two flags. Random Forest also uses the raw `vibration` (0.024) and `temperature` (0.012) a little, to separate readings near the cut-offs.
 - **`humidity`, `pressure` and `energy_consumption` contribute almost nothing**, as the EDA found (Step 4.2). They are kept in `features.sensors` so that this can be shown, and they can be removed there.
 - `timestamp` and `machine_id` also appear in the report, with an importance of 0.000. Permutation importance shuffles the columns given to the whole pipeline, and the transformation step drops these two columns (`encode_machine_id: false`), so shuffling them cannot change the result. The 0.000 confirms that the models do not use them.

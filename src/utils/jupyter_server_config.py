@@ -1,3 +1,8 @@
+"""JupyterLab server settings for the AI assistant (Jupyter AI).
+
+The Dockerfile copies this file into the container. ``c`` is the settings object that
+Jupyter provides when it loads the file, so it is not imported here.
+"""
 # JupyterLab settings for the AI assistant (Jupyter AI). The Dockerfile copies this file into the container.
 import os
 

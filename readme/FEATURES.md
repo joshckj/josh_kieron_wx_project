@@ -13,7 +13,7 @@ The model inputs are the five sensors and two new threshold features. They are b
 
 - **Why they are needed.** Logistic Regression draws a straight line through each feature, so it cannot represent a jump. The flags give it the jump. Random Forest and Gradient Boosting find the cut-offs on their own, so the flags are mainly for Logistic Regression.
 - **How they are made.** `vibration` is converted with `abs()` first, so the flag uses the absolute value. Both flags use "at or above" (>=), the same as the EDA. The cut-offs are set in `features.thresholds` and the flags are switched on with `feature_engineering.add_threshold_flags`.
-- **Limitation.** Readings with a null temperature are filled with the median before the flag is made, so `temperature_over_90` is 0 for them even if the real temperature was higher.
+- **Limitation.** The flag is made before the nulls are filled, so a reading with a null temperature has `temperature_over_90` = 0 even if the real temperature was higher.
 
 ## Columns not used as features
 
@@ -28,7 +28,7 @@ The model inputs are the five sensors and two new threshold features. They are b
 
 | Processing | Applied to | Reason |
 | --- | --- | --- |
-| Median imputation | All models, fitted on the training split only | `temperature` has 14% nulls. The median is used because the column has outliers. Median of the same machine and `IterativeImputer` on the other sensors were no more accurate. The one version that was more accurate needs the derived columns, which leak the target. |
+| Random-draw imputation (`SampleImputer`) | All models, fitted on the training split only | `temperature` has 14% nulls. Each null gets a random value from the known training temperatures, so the distribution keeps its shape. The median would put 14% of the rows on one value (17.4% of the rows within 0.5 of the median, against 3.9% originally) and lower the standard deviation from 10.04 to 9.31. Nothing predicts temperature (the machine, the other sensors and the neighbouring readings are unrelated to it), so no method is more accurate per row than the median, and the draw has a higher error (RMSE 14.2 against 10.1). Forward fill, backward fill and the average of the neighbours give the same distribution as the draw, but they need the rows in time order, so they cannot be fitted on the training split only or used on a single new reading. The one version that was more accurate needs the derived columns, which leak the target. |
 | `StandardScaler` | Logistic Regression only | The sensors have very different ranges (pressure 1 to 5, vibration up to 114). Trees only compare a value with a cut-off, so they do not need it. |
 | Stratified split | All models | Keeps 19.7% "Yes" in both the train and test sets. |
 | Class weights (`balanced`) | All three models (set in `config/config.yaml`) | The target is imbalanced. A "Yes" reading counts about 4 times as much as a "No" reading. |
@@ -42,7 +42,7 @@ Leakage means the model learns from information it would not have when it makes 
 | Risk | How it is handled |
 | --- | --- |
 | Columns that give away the target | The five derived columns determine `maintenance_required` exactly ([FINDINGS.md](FINDINGS.md)), so `Preprocessor.clean` drops them before anything else. |
-| Statistics learned from the test rows | The split is made before anything is fitted. The median imputer and the scaler sit inside each model's pipeline, so they are fitted on the training rows only, and refitted in every cross-validation fold. |
+| Statistics learned from the test rows | The split is made before anything is fitted. The imputer and the scaler sit inside each model's pipeline, so they are fitted on the training rows only, and refitted in every cross-validation fold. |
 | Steps before the split | Only steps that learn nothing from the data run before the split: `abs()` on vibration, the threshold flags (fixed cut-offs from the config) and dropping exact duplicate rows. None of them uses the target. Dropping duplicates before the split also stops the same reading from appearing in both train and test. |
 | Features that look at other rows | The rolling-window features are switched off (`add_rolling_features: false`). |
 
@@ -53,9 +53,9 @@ We also tested the two places where some leakage could still happen:
 
 | Model | Split | Recall | Precision | PR-AUC | Balanced accuracy |
 | --- | --- | --- | --- | --- | --- |
-| Logistic Regression | Random (stratified) | 0.407 | 0.999 | 0.597 | 0.704 |
-| Logistic Regression | Time-based | 0.405 | 1.000 | 0.596 | 0.702 |
-| Random Forest | Random (stratified) | 0.407 | 0.996 | 0.615 | 0.703 |
-| Random Forest | Time-based | 0.405 | 0.999 | 0.615 | 0.702 |
+| Logistic Regression | Random (stratified) | 0.407 | 0.999 | 0.599 | 0.704 |
+| Logistic Regression | Time-based | 0.405 | 1.000 | 0.597 | 0.702 |
+| Random Forest | Random (stratified) | 0.407 | 0.991 | 0.600 | 0.703 |
+| Random Forest | Time-based | 0.406 | 0.982 | 0.594 | 0.702 |
 
-The models use each reading on its own, and the EDA found no effect of time ([FINDINGS.md](FINDINGS.md)), so nearby rows give the model nothing extra. The stratified split is kept because it holds the "Yes" share at 19.7% in both splits. The time-based split remains in the config for anyone who wants to repeat the check.
+The models use each reading on its own, and the EDA found no effect of time ([FINDINGS.md](FINDINGS.md)), so nearby rows give the model nothing extra. The stratified split is kept because it holds the "Yes" share at 19.7% in both splits. The time-based split remains in the config for anyone who wants to repeat the check, and `python -m experiments.model_comparison --only split` reproduces this table (the tables above use the saved models' settings, with tuning on).
