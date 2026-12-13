@@ -4,6 +4,8 @@
 
 **Members:** Josh, Kieron, Weixiang
 
+**GitHub repository:** https://github.com/joshckj/josh_kieron_wx_project
+
 The pipeline predicts `maintenance_required` (1 = the machine needs maintenance) from the sensor readings of 50 machines in `data/proj_machine_readings.csv` (100,000 readings, one per minute). It loads and cleans the data, builds features, trains and tunes three models (Logistic Regression, Random Forest, Gradient Boosting), evaluates them on a held-out test split and saves them for prediction. Every setting is in `config/config.yaml`, and the pipeline runs in Docker.
 
 ## Results at a glance
@@ -44,6 +46,20 @@ On Windows PowerShell without `make`, use `docker compose build pipeline` then `
 
 **What the pipeline does** (`src/main.py`):
 
+```mermaid
+flowchart TD
+    A["data/proj_machine_readings.csv<br/>100,000 readings"] --> B["data_loader<br/>CSV to SQLite, read back with SQL"]
+    B --> C["preprocessing.clean<br/>drop 5 leaking columns and duplicates, abs() on vibration"]
+    C --> D["feature_engineering<br/>temperature_over_90, vibration_over_80"]
+    D --> E["preprocessing.split<br/>stratified 80/20, seeded"]
+    E -->|"train 80%"| F["Model pipeline per model<br/>transformation (impute, scale, encode) + classifier<br/>random search, 5-fold stratified CV"]
+    E -->|"test 20%"| G["evaluation<br/>recall, precision, F1, PR-AUC,<br/>confusion matrix, thresholds, feature importance"]
+    F --> G
+    F --> H["saved_models/*.joblib"]
+    G --> I["logs/<br/>run log, config snapshot, report"]
+    H --> J["inference/predict.py<br/>inference/input.csv to predictions.csv"]
+```
+
 1. `data_loader`: loads the CSV into SQLite once and reads it back with SQL.
 2. `preprocessing.clean`: drops the five leaking columns and duplicate rows, and converts negative `vibration` with `abs()`.
 3. `feature_engineering`: adds the two threshold features.
@@ -67,7 +83,7 @@ The full analysis, with plots and an insight under each output, is in `eda.ipynb
 
 - **Data:** 100,000 readings, 50 machines, 13 columns, one reading per minute from 1 Jan to 11 Mar 2025.
 - **Imbalanced target:** 19.7% need maintenance, so always predicting "No" is 80.3% accurate. We judge the models on recall, precision, F1 and PR-AUC, not accuracy.
-- **Nulls:** 14% of `temperature` is null, spread evenly over the classes and machines (chi-square p = 0.31 and 0.90). Filling with the median would put 14% of the rows on one value (17.4% of the rows within 0.5 of the median, against 3.9% originally). We fill with a random draw from the known training temperatures, which keeps the distribution. Forward fill, backward fill and neighbour averages need the rows in time order and cannot be fitted on the training split only, and nothing predicts temperature anyway (neighbouring readings are unrelated, correlation 0.007). The draw costs Random Forest some precision (0.986 against 0.996 with a median fill) and a drawn value can look like a breach, so the strengths, weaknesses and alternatives are listed in [readme/METRICS.md](readme/METRICS.md#why-we-keep-the-random-draw-strengths-and-weaknesses).
+- **Nulls:** 14% of `temperature` is null, spread evenly over the classes and machines (chi-square p = 0.31 and 0.90). Filling with the median would put 14% of the rows on one value (17.4% of the rows within 0.5 of the median, against 3.9% originally). We fill with a random draw from the known training temperatures, which keeps the distribution. Forward fill, backward fill and neighbour averages need the rows in time order and cannot be fitted on the training split only, and nothing predicts temperature anyway (neighbouring readings are unrelated, correlation 0.007). The draw costs Random Forest some precision (0.986 against 0.996 with a median fill) and a drawn value can look like a breach, so the strengths, weaknesses and alternatives are listed in [readme/FINDINGS.md](readme/FINDINGS.md#why-we-keep-the-random-draw-strengths-and-weaknesses).
 - **Invalid values:** 6.7% of `vibration` is negative, with the same spread and maintenance rate as the positive values, so we use `abs()`.
 - **Outliers:** all the high `temperature` and `vibration` outliers need maintenance, so they are kept.
 - **The effect is a jump:** the maintenance rate is flat, then 100% at or above 90 °C and at or above 80 mm/s. These two levels explain 40.6% of the maintenance readings. Another 4.7% are readings at or above 90 °C whose temperature is null (all 922 have `anomaly_flag` = 1 and need maintenance), and the sensors do not explain the other 54.7%.
