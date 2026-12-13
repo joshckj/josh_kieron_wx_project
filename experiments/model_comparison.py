@@ -2,7 +2,7 @@
 
 Run from the project root:
 
-    python -m experiments.model_comparison                 # both experiments
+    python -m experiments.model_comparison                 # all three experiments
     python -m experiments.model_comparison --only others   # only the other models
     python -m experiments.model_comparison --only scoring  # only the tuning metric
     python -m experiments.model_comparison --only split    # only the split check
@@ -26,9 +26,7 @@ import time
 import warnings
 from typing import Any, Dict, List, Optional, Sequence
 
-import numpy as np
 import pandas as pd
-from sklearn.base import BaseEstimator
 from sklearn.ensemble import AdaBoostClassifier, ExtraTreesClassifier
 from sklearn.metrics import (
     average_precision_score,

@@ -1,0 +1,3 @@
+# Keep the shell script and the Makefile on LF line endings, so they also run on Linux, macOS and in Docker
+*.sh text eol=lf
+Makefile text eol=lf

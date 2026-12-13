@@ -41,15 +41,16 @@ from src.pipeline.data_loader import DataLoader
 from src.pipeline.feature_engineering import FeatureEngineer
 from src.pipeline.preprocessing import Preprocessor
 from src.pipeline.transformation import Transformation
-from src.utils.config_loader import PROJECT_ROOT, load_config
+from src.utils.config_loader import load_config
 from src.utils.logger import setup_logging
+from src.utils.paths import LOGS_DIR, SAVED_MODELS_DIR
 
 # Writes status messages that show which file they came from.
 logger = logging.getLogger(__name__)
 
-# Output folders, built from the project root so they work from any directory.
-SAVED_MODELS_DIR = PROJECT_ROOT / "saved_models"
-REPORTS_DIR = PROJECT_ROOT / "logs" / "evaluations"
+# Evaluation reports go here. The model folder (SAVED_MODELS_DIR) comes from src/utils/paths.py,
+# so both work from any directory.
+REPORTS_DIR = LOGS_DIR / "evaluations"
 
 #: "train" builds a new model, "evaluate" tests the model that is already saved.
 MODES = ("train", "evaluate")

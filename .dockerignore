@@ -36,5 +36,5 @@ tmp/
 
 # Built or written by the pipeline, not needed in the image
 data/machine_readings.db
-reports/
+logs/
 saved_models/archive/

@@ -31,12 +31,11 @@ from sklearn.pipeline import Pipeline
 from src.models.base_model import BaseModel
 from src.pipeline.feature_engineering import FeatureEngineer
 from src.pipeline.preprocessing import Preprocessor
-from src.utils.config_loader import PROJECT_ROOT, load_config
+from src.utils.config_loader import load_config
 from src.utils.logger import setup_logging
+from src.utils.paths import PROJECT_ROOT, SAVED_MODELS_DIR
 
 logger = logging.getLogger(__name__)
-
-SAVED_MODELS_DIR = PROJECT_ROOT / "saved_models"
 
 #: Temporary column that remembers the input order while cleaning sorts the rows.
 _ROW_ORDER = "_input_row"
@@ -124,24 +123,8 @@ class Predictor:
         that feature engineering adds.
         """
         trained_on = list(getattr(self.pipeline, "feature_names_in_", []))
-        engineered = self._engineered_columns()
+        engineered = self.engineer.planned_columns()
         return [col for col in trained_on if col not in engineered]
-
-    def _engineered_columns(self) -> List[str]:
-        """Names of the columns that ``FeatureEngineer`` adds (e.g. ``temperature_over_90``)."""
-        names = []
-        if self.engineer.add_threshold_flags:
-            for col, cutoff in self.engineer.thresholds.items():
-                label = int(cutoff) if float(cutoff).is_integer() else cutoff
-                names.append(f"{col}_over_{label}")
-        names += [f"{col}_bin" for col in self.engineer.bin_edges]
-        if self.engineer.add_rolling_features:
-            names += [
-                f"{col}_roll{window}_mean"
-                for col in self.engineer.rolling_columns
-                for window in self.engineer.rolling_windows
-            ]
-        return names
 
     def prepare(self, rows: pd.DataFrame) -> pd.DataFrame:
         """Clean the rows and add the features, keeping the input order.

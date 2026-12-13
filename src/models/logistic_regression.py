@@ -16,7 +16,6 @@ Hyper-parameters (``params``) and tuning candidates (``param_grid``) are read
 from ``models.logistic_regression`` in config.yaml.
 """
 
-import logging
 from typing import Any, Optional
 
 import numpy as np
@@ -25,8 +24,6 @@ from sklearn.exceptions import NotFittedError
 from sklearn.linear_model import LogisticRegression
 
 from src.models.base_model import MODEL_STEP, BaseModel
-
-logger = logging.getLogger(__name__)
 
 
 class LogisticRegressionModel(BaseModel):

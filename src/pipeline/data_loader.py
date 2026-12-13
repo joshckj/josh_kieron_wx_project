@@ -19,7 +19,7 @@ from typing import List, Optional
 
 import pandas as pd
 
-from src.utils.config_loader import PROJECT_ROOT
+from src.utils.paths import PROJECT_ROOT
 
 logger = logging.getLogger(__name__)
 

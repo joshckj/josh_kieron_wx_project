@@ -26,6 +26,7 @@ The full analysis, with plots and insights under each output, is in `eda.ipynb` 
 - **Choice: a random draw from the known training temperatures (`SampleImputer`).** It keeps the shape (standard deviation 10.05, 4.0% near the median). Its error per filled value is higher than the median's (RMSE 14.2 against 10.1), which is the price of keeping the distribution, because the true value cannot be predicted.
 - **Why not forward fill, backward fill or the average of the neighbours.** They keep the shape too, but they need the rows in time order. The pipeline splits the rows randomly, so a training null could be filled from a test row, a single new reading has no neighbours, and they cannot be fitted on the training split only. The random draw gives the same distribution and the same error without these problems.
 - **The one method with a lower error** also uses the derived columns, which determine the target, so it is not allowed.
+- **Strengths and weaknesses of the random draw.** It keeps the distribution and uses one rule for all models, but it costs Random Forest some precision (0.986 against 0.996 with a median fill, mean of 4 splits) and a drawn value can look like a breach. The evidence and the alternatives are in [METRICS.md](METRICS.md#why-we-keep-the-random-draw-strengths-and-weaknesses).
 
 ![Temperature before filling, after a median fill, and after the random draw](images/temperature_before_after.png)
 
@@ -37,9 +38,24 @@ The full analysis, with plots and insights under each output, is in `eda.ipynb` 
 
   ![Maintenance rate by temperature bin and by vibration bin](images/maintenance_rate_by_level.png)
 
-- **The sensors alone are limited for the other 59.4%.** For the 9,296 maintenance readings without a breach and with a known temperature, the sensor averages equal those of the readings that need no maintenance (for example temperature 73.63 vs 73.63). Recall from the sensors is therefore expected to be limited.
+- **The other 59.4% of the maintenance readings (11,703) are not one group.**
+  - **4.7% (922 readings) are hot readings hidden by null temperatures.** They have `anomaly_flag` = 1, no visible breach and a null `temperature`, and all 922 need maintenance. `anomaly_flag` is 1 for 7,994 of the 8,002 readings at or above a level, so these are very likely readings at or above 90 °C whose temperature was lost. The null rate predicts about 950 of them (6.8% of the known temperatures are at or above 90, and 14,000 are null), which is close to 922. No model can find them from the sensors. Counting them, the two levels would explain 45.3% of the maintenance readings, not 40.6% (EDA Step 4.6).
+  - **54.7% (10,781 readings) have no sensor signal.** 9,296 of them have a known temperature and 1,485 have a null one. For the 9,296, the sensor averages equal those of the readings that need no maintenance (for example temperature 73.63 vs 73.63), and a Kolmogorov-Smirnov test of the whole distributions finds no difference for any of the five sensors (all p-values above 0.05, EDA Step 4.6).
+  - **So the sensors alone are limited:** recall is about 0.41 with the null temperatures, and would be about 0.45 if they were all known.
 - **The five derived columns are data leakage.** Maintenance is required for all 19,697 readings with `machine_status` = 2, `anomaly_flag` = 1, `failure_type` other than Normal, or `predicted_remaining_life` below 20, and for none of the other 80,303. A model given these columns would only learn this rule, so they are excluded from the inputs.
-- **The sensors are not correlated with each other** (largest correlation 0.01), so there is no multicollinearity.
+- **The sensors are not correlated with each other** (largest correlation 0.01), so there is no multicollinearity. The heatmap below shows this, and also that the derived columns (`machine_status`, `anomaly_flag`, `predicted_remaining_life`, `downtime_risk`) are the ones most correlated with the target, which is the leakage described above.
+
+  ![Pearson correlation between the numeric columns and the target](images/correlation_heatmap.png)
+
+  The numbers in this table are printed by the cell after the heatmap in `eda.ipynb`, Step 4.1.
+
+  | What the heatmap shows | Decision |
+  |---|---|
+  | `temperature` (0.24) and `vibration` (0.11) correlate weakly with the target, yet the maintenance rate jumps to 100% at 90 °C and 80 mm/s. Pearson correlation only measures a straight line, so it understates a jump. The two threshold flags correlate much more strongly with the target: 0.50 for `temperature_over_90` and 0.31 for `vibration_over_80`. | Build the two threshold flags (`FEATURES.md`). |
+  | `humidity`, `pressure` and `energy_consumption` have a correlation of 0.00 with the target (largest magnitude 0.004), which agrees with their equal class means. | They carry no signal. We still keep them as model inputs so that the permutation importance can show they add nothing (`MODELS.md`). |
+  | `downtime_risk` correlates 1.00 with `anomaly_flag`. It is a score that is 0 exactly when `anomaly_flag` = 0 and between 0.88 and 1.0 when it is 1. | `downtime_risk` is only non-zero when `anomaly_flag` = 1, so it carries the same signal as `anomaly_flag` and is no independent evidence. Both are in the leakage rule and are dropped. |
+  | `machine_status` correlates 0.50 with the target but at most 0.004 with any sensor. | It is not computed from the sensors, so it cannot be used at prediction time. It is dropped as leakage. |
+
 - **Machine and time have no effect.** The maintenance rate varies between 17.3% and 21.5% across machines, but a chi-square test finds no significant difference for machine (p = 0.24), hour of day (p = 0.35) or day of week (p = 0.72).
 
 **How the findings affect model development**

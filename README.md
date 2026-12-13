@@ -16,9 +16,9 @@ Test split of 20,000 readings (3,939 need maintenance), threshold 0.5, saved mod
 | Random Forest | 0.407 | 0.991 | 0.578 | 0.600 |
 | Gradient Boosting | 0.407 | 0.999 | 0.579 | 0.583 |
 
-- **All three models find the same 41% of the readings that need maintenance, and almost every alert is correct.** They learned the rule the EDA found: at or above 90 °C or 80 mm/s, 99.9% of readings need maintenance. For the other 59% of the maintenance readings, the sensors do not differ from the readings that need no maintenance, so no model can do better with the sensors alone. Seven other classifiers reach the same recall ([readme/MODELS.md](readme/MODELS.md)).
+- **All three models find the same 41% of the readings that need maintenance, and almost every alert is correct.** They learned the rule the EDA found: at or above 90 °C or 80 mm/s, 99.9% of readings need maintenance. Of the other 59% of the maintenance readings, 4.7 points are readings at or above 90 °C whose temperature is null, which no model can see, and for the remaining 54.7% the sensors do not differ from the readings that need no maintenance, so no model can do better with the sensors alone ([readme/FINDINGS.md](readme/FINDINGS.md)). Seven other classifiers reach the same recall ([readme/MODELS.md](readme/MODELS.md)).
 - **Most important features** (permutation importance, all three models): `temperature` (mainly through `temperature_over_90`) first, `vibration` second. `humidity`, `pressure` and `energy_consumption` contribute almost nothing.
-- **Recommended model: Random Forest.** Its PR-AUC is the highest, and it is the model that lets the company trade precision for recall by changing the threshold.
+- **Recommended model: Random Forest, but it is a close call.** Its PR-AUC is the highest (0.600, only 0.001 above Logistic Regression), and its probabilities for the readings below both cut-offs vary, so the threshold table can show a trade between precision and recall. The three models have the same recall, Logistic Regression and Gradient Boosting have the highest precision (0.999), and Logistic Regression is the easiest to explain ([readme/MODELS.md](readme/MODELS.md), "Model selection").
 
 ## Who wrote what
 
@@ -26,7 +26,7 @@ Based on the git history (`git blame` for the current code). Each member walks t
 
 | Member | .py files | Other files | Main file for the code quality assessment |
 | --- | --- | --- | --- |
-| Josh | `src/pipeline/data_loader.py`, `src/pipeline/transformation.py`, `src/models/base_model.py`, `src/models/gradient_boosting.py`, `src/evaluation/evaluate.py`, `src/utils/config_loader.py`, `src/utils/logger.py` (first version), `src/utils/jupyter_server_config.py`, `src/main.py` (pipeline steps and train/evaluate modes), part of `src/pipeline/feature_engineering.py` (column selection, binning) | `eda.ipynb`, `build/dev.Dockerfile`, `build/pipeline.Dockerfile`, `Makefile` (container targets), `config/config.yaml` (features, transformation, models, evaluation) | `src/pipeline/data_loader.py` |
+| Josh | `src/pipeline/data_loader.py`, `src/pipeline/transformation.py`, `src/models/base_model.py`, `src/models/gradient_boosting.py`, `src/evaluation/evaluate.py`, `src/utils/config_loader.py`, `src/utils/paths.py`, `src/utils/logger.py` (first version), `src/utils/jupyter_server_config.py`, `src/main.py` (pipeline steps and train/evaluate modes), part of `src/pipeline/feature_engineering.py` (column selection, binning) | `eda.ipynb`, `build/dev.Dockerfile`, `build/pipeline.Dockerfile`, `Makefile` (container targets), `config/config.yaml` (features, transformation, models, evaluation) | `src/pipeline/data_loader.py`, oversaw other files for the team |
 | Kieron | `src/pipeline/feature_engineering.py` (threshold flags, rolling features, column dropping), `src/models/random_forest.py`, `src/inference/predict.py`, `src/main.py` (model list, choosing models with `--models`) | `run.sh`, `inference/input.csv`, `Makefile` (`train` and `predict` targets), `config/config.yaml` (random forest and inference settings) | `src/pipeline/feature_engineering.py` |
 | Weixiang | `src/pipeline/preprocessing.py`, `src/models/logistic_regression.py`, `src/utils/run_tracker.py`, `src/utils/logger.py` (file logging), `src/main.py` (run logging, config snapshots, saving evaluation reports) | `docker-compose.yaml` (first version, `logs/` mount), `Makefile` (`logs` targets), `config/config.yaml` (data, preprocessing and logistic regression settings) | `src/pipeline/preprocessing.py` |
 
@@ -67,10 +67,10 @@ The full analysis, with plots and an insight under each output, is in `eda.ipynb
 
 - **Data:** 100,000 readings, 50 machines, 13 columns, one reading per minute from 1 Jan to 11 Mar 2025.
 - **Imbalanced target:** 19.7% need maintenance, so always predicting "No" is 80.3% accurate. We judge the models on recall, precision, F1 and PR-AUC, not accuracy.
-- **Nulls:** 14% of `temperature` is null, spread evenly over the classes and machines (chi-square p = 0.31 and 0.90). Filling with the median would put 14% of the rows on one value (17.4% of the rows within 0.5 of the median, against 3.9% originally). We fill with a random draw from the known training temperatures, which keeps the distribution. Forward fill, backward fill and neighbour averages need the rows in time order and cannot be fitted on the training split only, and nothing predicts temperature anyway (neighbouring readings are unrelated, correlation 0.007).
+- **Nulls:** 14% of `temperature` is null, spread evenly over the classes and machines (chi-square p = 0.31 and 0.90). Filling with the median would put 14% of the rows on one value (17.4% of the rows within 0.5 of the median, against 3.9% originally). We fill with a random draw from the known training temperatures, which keeps the distribution. Forward fill, backward fill and neighbour averages need the rows in time order and cannot be fitted on the training split only, and nothing predicts temperature anyway (neighbouring readings are unrelated, correlation 0.007). The draw costs Random Forest some precision (0.986 against 0.996 with a median fill) and a drawn value can look like a breach, so the strengths, weaknesses and alternatives are listed in [readme/METRICS.md](readme/METRICS.md#why-we-keep-the-random-draw-strengths-and-weaknesses).
 - **Invalid values:** 6.7% of `vibration` is negative, with the same spread and maintenance rate as the positive values, so we use `abs()`.
 - **Outliers:** all the high `temperature` and `vibration` outliers need maintenance, so they are kept.
-- **The effect is a jump:** the maintenance rate is flat, then 100% at or above 90 °C and at or above 80 mm/s. These two levels explain 40.6% of the maintenance readings.
+- **The effect is a jump:** the maintenance rate is flat, then 100% at or above 90 °C and at or above 80 mm/s. These two levels explain 40.6% of the maintenance readings. Another 4.7% are readings at or above 90 °C whose temperature is null (all 922 have `anomaly_flag` = 1 and need maintenance), and the sensors do not explain the other 54.7%.
 - **Leakage:** the five derived columns (`machine_status`, `anomaly_flag`, `predicted_remaining_life`, `failure_type`, `downtime_risk`) determine the target exactly, so they are excluded.
 - **No effect of machine or time** (chi-square p-values 0.24, 0.35 and 0.72), and the sensors are not correlated with each other.
 
@@ -78,9 +78,9 @@ The full analysis, with plots and an insight under each output, is in `eda.ipynb
 
 Details and leakage checks: [readme/FEATURES.md](readme/FEATURES.md).
 
-- **`temperature_over_90` and `vibration_over_80`** (1 if the reading is at or above the level). The EDA found that the maintenance rate jumps to 99.9% at these levels. Logistic Regression draws a straight line through each input and cannot represent a jump, so the flags give it one (without them its precision falls from 0.999 to 0.290). The tree models find the cut-offs themselves.
+- **`temperature_over_90` and `vibration_over_80`** (1 if the reading is at or above the level). The EDA found that the maintenance rate jumps to 99.9% at these levels. Logistic Regression draws a straight line through each input and cannot represent a jump, so the flags give it one (without them its precision falls from 0.999 to 0.290). The tree models find the cut-offs themselves, but the flags still help them: without the flags their precision falls from about 0.99 to about 0.91. A likely reason is that the flags are made before the nulls are filled, so a filled temperature can never look like a breach.
 - **Not used:** the five leaking columns, `machine_id` and `timestamp` (no effect). `humidity`, `pressure` and `energy_consumption` are kept so that their importance can be shown, and it is almost zero.
-- **Processing:** random-draw imputation of `temperature`, `StandardScaler` for Logistic Regression only, a stratified split, and balanced class weights. All of it is fitted on the training rows only.
+- **Processing:** random-draw imputation of `temperature`, `StandardScaler` for Logistic Regression only, a stratified split, and balanced class weights (they do not change recall or precision at the 0.5 threshold, they only raise the predicted probabilities, see [readme/METRICS.md](readme/METRICS.md)). All of it is fitted on the training rows only.
 - **Leakage checks:** the split comes before anything is fitted, and a time-based split gives almost the same scores as the random split.
 
 ## Explanation of the choice of models and justification of the tuning methods
@@ -93,7 +93,7 @@ Details, with a criteria table for each model and the evidence: [readme/MODELS.m
 | Random Forest | Bagged trees. Finds the cut-offs itself, is not pulled by the outliers, and gives probabilities that can be used to choose a threshold | 100 trees, depth 10, leaf 1 |
 | Gradient Boosting | Boosted trees (`HistGradientBoostingClassifier`). Fast on 100,000 rows, finds the cut-offs itself | learning rate 0.03, 100 iterations, depth 3 |
 
-- **Why these three:** they cover three families (linear, bagging, boosting). We tested eight other classifiers (Decision Tree, Extra Trees, AdaBoost, k-NN, Naive Bayes, linear and RBF SVM, neural network) with `experiments/model_comparison.py`. Each is a variant of one of the three or has a weakness for this data, and none scores better.
+- **Why these three:** they cover three families (linear, bagging, boosting). We tested eight other classifiers (Decision Tree, Extra Trees, AdaBoost, k-NN, Naive Bayes, linear and RBF SVM, neural network) with `experiments/model_comparison.py` (`make compare-models`). Each is a variant of one of the three or has a weakness for this data, and none scores clearly better (Extra Trees, Naive Bayes and the linear SVM tie with them).
 - **Tuning:** random search over a parameter grid (10 tries), scored with stratified 5-fold cross-validation on the training split, with `balanced_accuracy`, because the target is imbalanced. The test split is never used for tuning. Train and CV scores are compared to check for overfitting. Scoring the search with PR-AUC instead would raise Gradient Boosting from 0.583 to 0.601 and change nothing for the other two ([readme/METRICS.md](readme/METRICS.md)).
 - **Tuning and the settings** are in `config/config.yaml` (`models.tuning`), and can be switched off or changed without editing the code.
 
@@ -104,6 +104,7 @@ Details, the full results and the feature importance table: [readme/METRICS.md](
 - **Recall of the "maintenance required" class is the main metric.** A missed reading is a machine that needs maintenance and gets none, which is the failure the alert system is meant to prevent.
 - **Precision** measures the cost of false alarms, **F1** combines the two, and **PR-AUC** measures how well the readings are ranked at any threshold. It suits a rare class: guessing scores 0.197.
 - **Balanced accuracy** scores cross-validation and tuning, because flagging everything or nothing both give only 0.5.
+- **How they work together:** recall is the result we judge by, but all three models reach the same recall (0.407, limited by the sensors), so precision and PR-AUC are what separate the models.
 - **Accuracy is not used for decisions.** The "always No" baseline already scores 0.803.
 - **The threshold** (0.5) is in the config. The report shows precision and recall from 0.1 to 0.9, so the balance can be changed without retraining.
 
@@ -139,7 +140,7 @@ Details, the full results and the feature importance table: [readme/METRICS.md](
 │   │   └── random_forest.py
 │   ├── evaluation/evaluate.py    metrics and feature importance on the test split
 │   ├── inference/predict.py      predicts new readings from a CSV with a saved model
-│   └── utils/                    config loader, logger, run tracker and JupyterLab AI settings
+│   └── utils/                    config loader, shared paths, logger, config snapshot and JupyterLab AI settings
 ├── experiments/
 │   └── model_comparison.py       reproduces the model comparisons in MODELS.md (other models, tuning metric, split check)
 ├── saved_models/                 trained models (.joblib)
@@ -154,5 +155,6 @@ Details, the full results and the feature importance table: [readme/METRICS.md](
 ├── requirements-dev.txt          pipeline packages plus Jupyter and plotting
 ├── run.sh                        runs the pipeline without Docker (passes its arguments to src/main.py)
 ├── .dockerignore
+├── .gitattributes                keeps run.sh and the Makefile on LF line endings
 └── .gitignore
 ```

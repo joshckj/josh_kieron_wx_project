@@ -12,6 +12,10 @@ DEV_IMAGE = egt309_dev
 MODELS ?=
 MODELS_ARG = $(if $(strip $(MODELS)),--models $(MODELS))
 
+# Experiment for "make compare-models": others, scoring or split. Empty means all three.
+ONLY ?=
+ONLY_ARG = $(if $(strip $(ONLY)),--only $(ONLY))
+
 # Options for "make predict". Empty means the values in the inference section of config.yaml.
 # INPUT and OUTPUT must be inside the inference/ folder, because only that folder is mounted.
 MODEL ?=
@@ -21,7 +25,7 @@ PREDICT_ARGS = $(if $(strip $(MODEL)),--model $(MODEL)) $(if $(strip $(INPUT)),-
 
 .PHONY: help full-dev build-dev run-dev deploy build-pipeline run-pipeline test-model \
 	train train-logistic-regression train-gradient-boosting train-random-forest predict \
-	logs logs-config logs-eval
+	compare-models logs logs-config logs-eval
 
 help:
 	@echo Development container, JupyterLab for eda.ipynb
@@ -40,9 +44,11 @@ help:
 	@echo                        add MODELS=... to test only some of them
 	@echo   make predict         predict the rows in inference/input.csv with the saved model
 	@echo                        add MODEL=..., INPUT=inference/... or OUTPUT=inference/... to change them
+	@echo   make compare-models  try other models and checks: the evidence behind the model choice, nothing is saved
+	@echo                        add ONLY=others, ONLY=scoring or ONLY=split to run one experiment
 	@echo   make logs            view the latest run log in logs/runs/
 	@echo   make logs-config     view the latest config.yaml snapshot in logs/configs/
-	@echo   make logs-eval       view the latest evaluation report in logs/evaluations/
+	@echo   make logs-eval       view the evaluation report of each model in logs/evaluations/
 
 # ---------------------------------------------------------------------------
 # Development container
@@ -105,6 +111,12 @@ test-model: build-pipeline
 predict: build-pipeline
 	docker compose run --rm pipeline python -m src.inference.predict $(PREDICT_ARGS)
 
+# Compare models without touching the saved ones (experiments/model_comparison.py).
+# others: eight models that are not in the pipeline. scoring: the tuning metric.
+# split: the random split against a time-based split. Nothing is saved, and it takes a few minutes.
+compare-models: build-pipeline
+	docker compose run --rm pipeline python -m experiments.model_comparison $(ONLY_ARG)
+
 # ---------------------------------------------------------------------------
 # Logs, config snapshots, and evaluation reports (saved under logs/)
 # ---------------------------------------------------------------------------
@@ -117,6 +129,6 @@ logs:
 logs-config:
 	@ls -t logs/configs/config_*.yaml 2>/dev/null | head -n 1 | xargs -r cat
 
-# Print the most recent evaluation report from logs/evaluations/
+# Print the evaluation report of each model from logs/evaluations/ (written by the last run)
 logs-eval:
-	@ls -t logs/evaluations/eval_*.json 2>/dev/null | head -n 1 | xargs -r cat
+	@if ls logs/evaluations/*_report.txt >/dev/null 2>&1; then cat logs/evaluations/*_report.txt; else echo No evaluation reports yet. Run make deploy first.; fi

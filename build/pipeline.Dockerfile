@@ -21,10 +21,11 @@ RUN pip install --no-cache-dir --upgrade pip
 COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
 
-# Copy only what the pipeline needs
+# Copy only what the pipeline needs (experiments is for make compare-models, it is not run by default)
 COPY src ./src
 COPY config ./config
 COPY data ./data
+COPY experiments ./experiments
 
 # Run the pipeline. The trained model is saved to /app/saved_models
 CMD ["python", "-m", "src.main"]
