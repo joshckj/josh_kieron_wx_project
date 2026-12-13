@@ -85,51 +85,7 @@ Before the random draw, the null temperatures were filled with the median. The P
 
 - **Why the median scored higher.** Every null temperature became exactly 75.09, so the trees could pick the filled rows out and treat them as "temperature unknown". That is useful: the unknown rows contain the breaches that could not be seen (19.4% of the null rows need maintenance, against 13.9% of the known readings below 90 °C). The random draw spreads the filled rows over the whole range, which removes the spike but also removes this hidden flag.
 - **The fix keeps both.** A "was missing" column (`transformation.add_missing_indicator: true`) gives the models the same information openly, and it is known when a new reading arrives, so it is not leakage. With it, the random draw scores 0.614 to 0.615 on all three models, as high as the median did, and the distribution keeps its shape. The cost is some precision for the tree models (Gradient Boosting 0.935, Random Forest 0.982) and a slightly higher recall (0.410 to 0.415).
-- **Decision.** We keep the random draw without the missing column for all three models (`transformation.imputer_strategy: sample` and `add_missing_indicator: false` in `config/config.yaml`). The saved models and every result in this document use it. The strengths and weaknesses of this choice are below.
-
-### Why we keep the random draw: strengths and weaknesses
-
-**Strengths**
-
-| Strength | Evidence |
-| --- | --- |
-| It keeps the shape of the temperature distribution | The standard deviation is 10.05 against 10.04 before filling, and 4.0% of the rows are within 0.5 of the median against 3.9%. The median fill gives 9.31 and 17.4% ([FINDINGS.md](FINDINGS.md), EDA Step 3.5). |
-| It fits what the EDA found about the nulls | The nulls look random (chi-square p = 0.31 for the class and 0.90 for the machine), and nothing predicts temperature. A draw from the known training readings is therefore as good a guess as any other, and it does not invent a single value for 14% of the rows. |
-| One rule for all three models | The same imputer is fitted on the training rows only, inside each model's pipeline and in every cross-validation fold. The model comparison is not decided by a difference in preprocessing. |
-| The models cannot lean on a filler artefact | With the median, every filled row has exactly the same value (75.09), so the trees can pick them out and use them as a hidden "was missing" signal. The scores then partly reflect how the nulls were filled. With the draw, the scores come from the sensor values and the two flags. |
-| It works on a single new reading | It needs no row order and no neighbouring rows, unlike forward fill or the average of the neighbours. |
-| It is neutral or better for two of the three models | Logistic Regression is not affected. Gradient Boosting with the saved settings has a higher PR-AUC with the draw than with the median: 0.588 against 0.574 (5-fold cross-validation on the training split only). This depends on the settings: with the untuned starting settings in the table above, Gradient Boosting scores higher with the median (0.614 against 0.599). |
-
-**Weaknesses**
-
-| Weakness | Evidence and effect |
-| --- | --- |
-| A higher error for each filled value | RMSE 14.2 against 10.1 for the median. This is the price of keeping the distribution, because the true value cannot be predicted. |
-| Random Forest is less precise than with the median | Mean of 4 random splits (saved settings, no tuning, test split): precision 0.986 against 0.996, PR-AUC 0.598 against 0.614, and about 23.5 against 6.5 false alarms per 20,000 readings. 5-fold cross-validation on the training split agrees: PR-AUC 0.595 against 0.612 and precision 0.982 against 0.996. Recall does not change. |
-| A drawn value can look like a breach | 731 training rows get a drawn temperature of 90 or more, and only 17.6% of them need maintenance, so the trees see "hot, but no maintenance" rows. 10 of the 14 Random Forest false alarms in the test split are readings with a null temperature. The two flags are not affected, because they are made before the nulls are filled. |
-| The hidden hot readings stay hidden | The 922 readings at or above 90 °C with a null temperature ([FINDINGS.md](FINDINGS.md)) cannot be recovered by any filling method. Only a "was missing" signal ranks them higher, and that costs precision (see above). |
-| A single blank temperature always gets the same fill | The imputer is seeded on every call, so one reading with a blank temperature always receives the same drawn value, while in a batch each row gets a different draw. In our check this did not change a decision (0 of 2,000 blank-temperature readings were flagged), but the score of such a reading depends on the batch. |
-| Tuning cannot see the difference | `balanced_accuracy` gives every imputer the same score (0.7027 or 0.7024), so tuning would never have chosen between them. |
-
-**The alternatives for Random Forest** (mean of 4 random splits, saved settings, no tuning, test split, per 20,000 readings). These were one-off checks made for this document and are not part of `experiments/model_comparison.py`.
-
-| Imputer of `temperature` | Precision | PR-AUC | False alarms |
-| --- | --- | --- | --- |
-| Random draw (the saved models) | 0.986 | 0.598 | 23.5 |
-| Median | 0.996 | 0.614 | 6.5 |
-| Mean | 0.995 | 0.613 | 7.3 |
-| Random draw capped below 90 | 0.995 | 0.595 | 7.5 |
-| Raw temperature dropped, the 90 °C flag kept | 0.995 | 0.595 | 8.8 |
-| Median or draw + "was missing" column | 0.971 to 0.975 | 0.613 to 0.614 | 42 to 48 |
-| A value of -1 for the nulls | 0.966 to 0.978 | 0.614 | 36 to 56 |
-
-**Why we did not switch.**
-- The median and the mean give Random Forest a better score, but they put 14% of the rows on one value, and with the saved settings they would lower Gradient Boosting's score, so they would need a different imputer for each model.
-- The capped draw and dropping the raw temperature fix the precision, but they do not recover the PR-AUC, and the capped draw needs a new class.
-- The "was missing" column and the -1 value raise the PR-AUC, but they cost precision.
-- Every alternative changes the saved models and would need a new search for the best settings and new numbers for every model. The gain is small, because recall is the same (0.407) with every imputer.
-
-**When to revisit it.** If the company cares more about false alarms than about missed readings, Random Forest could use the median through a small per-model setting, like the `scaler_override` that Logistic Regression already has. The models would then be tuned again.
+- **Decision.** We keep the random draw without the missing column for all three models (`transformation.imputer_strategy: sample` and `add_missing_indicator: false` in `config/config.yaml`). The saved models and every result in this document use it. The strengths and weaknesses of this choice, and the alternatives, are in [FINDINGS.md](FINDINGS.md#why-we-keep-the-random-draw-strengths-and-weaknesses).
 
 ## Which features contribute most
 

@@ -19,7 +19,7 @@ The model inputs are the five sensors and two new threshold features. They are b
 
 | Columns | Reason |
 | --- | --- |
-| `machine_status`, `anomaly_flag`, `predicted_remaining_life`, `failure_type`, `downtime_risk` | They determine the target exactly (data leakage). Listed in `features.exclude_leakage`. |
+| `machine_status`, `anomaly_flag`, `predicted_remaining_life`, `failure_type`, `downtime_risk` | They determine the target exactly (data leakage). Not listed in `features.sensors`, so the column selection discards them. |
 | `machine_id`, `timestamp` | No significant effect on the target. `encode_machine_id` is `false`, so `machine_id` is dropped. |
 
 `humidity`, `pressure` and `energy_consumption` showed no difference between the classes but are kept for now. Their importance is checked with permutation importance, and they can be removed in `features.sensors`.
@@ -28,7 +28,7 @@ The model inputs are the five sensors and two new threshold features. They are b
 
 | Processing | Applied to | Reason |
 | --- | --- | --- |
-| Random-draw imputation (`SampleImputer`) | All models, fitted on the training split only | `temperature` has 14% nulls. Each null gets a random value from the known training temperatures, so the distribution keeps its shape. The median would put 14% of the rows on one value (17.4% of the rows within 0.5 of the median, against 3.9% originally) and lower the standard deviation from 10.04 to 9.31. Nothing predicts temperature (the machine, the other sensors and the neighbouring readings are unrelated to it), so no method is more accurate per row than the median, and the draw has a higher error (RMSE 14.2 against 10.1). Forward fill, backward fill and the average of the neighbours give the same distribution as the draw, but they need the rows in time order, so they cannot be fitted on the training split only or used on a single new reading. The one version that was more accurate needs the derived columns, which leak the target. The strengths and weaknesses of the draw, and why we kept it, are in [METRICS.md](METRICS.md#why-we-keep-the-random-draw-strengths-and-weaknesses). |
+| Random-draw imputation (`SampleImputer`) | All models, fitted on the training split only | `temperature` has 14% nulls. Each null gets a random value from the known training temperatures, so the distribution keeps its shape. The median would put 14% of the rows on one value (17.4% of the rows within 0.5 of the median, against 3.9% originally) and lower the standard deviation from 10.04 to 9.31. Nothing predicts temperature (the machine, the other sensors and the neighbouring readings are unrelated to it), so no method is more accurate per row than the median, and the draw has a higher error (RMSE 14.2 against 10.1). Forward fill, backward fill and the average of the neighbours give the same distribution as the draw, but they need the rows in time order, so they cannot be fitted on the training split only or used on a single new reading. The one version that was more accurate needs the derived columns, which leak the target. The strengths and weaknesses of the draw, and why we kept it, are in [FINDINGS.md](FINDINGS.md#why-we-keep-the-random-draw-strengths-and-weaknesses). |
 | `StandardScaler` | Logistic Regression only | The sensors have very different ranges (pressure 1 to 5, vibration up to 114). Trees only compare a value with a cut-off, so they do not need it. |
 | Stratified split | All models | Keeps 19.7% "Yes" in both the train and test sets. |
 | Class weights (`balanced`) | All three models (set in `config/config.yaml`) | The target is imbalanced. A "Yes" reading counts about 4 times as much as a "No" reading. In our tests they do not change recall or precision at the 0.5 threshold, they only raise the predicted probabilities ([METRICS.md](METRICS.md)). |
@@ -41,7 +41,7 @@ Leakage means the model learns from information it would not have when it makes 
 
 | Risk | How it is handled |
 | --- | --- |
-| Columns that give away the target | The five derived columns determine `maintenance_required` exactly ([FINDINGS.md](FINDINGS.md)), so `Preprocessor.clean` drops them before anything else. |
+| Columns that give away the target | The five derived columns determine `maintenance_required` exactly ([FINDINGS.md](FINDINGS.md)), so they are left out of `features.sensors`, the list of columns the models may use. Every column that is not listed is discarded in `FeatureEngineer.transform`, before the split, and a new column in the data stays out until someone lists it. |
 | Statistics learned from the test rows | The split is made before anything is fitted. The imputer and the scaler sit inside each model's pipeline, so they are fitted on the training rows only, and refitted in every cross-validation fold. |
 | Steps before the split | Only steps that learn nothing from the data run before the split: `abs()` on vibration, the threshold flags (fixed cut-offs from the config) and dropping exact duplicate rows. None of them uses the target. Dropping duplicates before the split also stops the same reading from appearing in both train and test. |
 | Features that look at other rows | The rolling-window features are switched off (`add_rolling_features: false`). |

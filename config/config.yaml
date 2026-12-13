@@ -1,6 +1,9 @@
 # =============================================================================
 # Pipeline configuration
 # Change values here to experiment; no code edits needed.
+# Order of the pipeline: data -> preprocessing (clean) -> feature_engineering
+# -> split -> transformation -> models -> evaluation. Each section below is
+# read by one step, named in its header.
 # =============================================================================
 
 # -----------------------------------------------------------------------------
@@ -29,8 +32,16 @@ data:
 features:
   target: maintenance_required               # what we predict (0 = no, 1 = yes)
 
-  # Raw sensor readings. Humidity, pressure and energy_consumption showed no
-  # link to the target in the EDA; remove them here to test dropping them.
+  # The raw columns the models may use. This is an allow-list: every other
+  # column is discarded after the features below are built, so nothing else
+  # can reach a model. That is how the five derived columns that give the
+  # target away (machine_status, anomaly_flag, predicted_remaining_life,
+  # failure_type, downtime_risk; EDA Step 4.6) are kept out: they are simply
+  # not listed. A new column in the data stays out until it is listed here.
+  # The target, the timestamp and machine_id are always kept (machine_id is
+  # dropped later, see transformation.encode_machine_id). Must not be empty.
+  # Humidity, pressure and energy_consumption showed no link to the target in
+  # the EDA; remove them here to test dropping them.
   sensors:
     - temperature
     - vibration
@@ -38,73 +49,71 @@ features:
     - pressure
     - energy_consumption
 
-  # Derived columns that determine the target exactly (EDA Step 4.6), so they
-  # are never used as model inputs.
-  exclude_leakage:
-    - failure_type
-    - machine_status
-    - anomaly_flag
-    - predicted_remaining_life
-    - downtime_risk
-
   # Cut-offs found in the EDA (Step 4.3): at or above these values 99.9% of the
   # readings need maintenance. The flags use ">=" (at or above), the same as the
   # EDA. They give Logistic Regression the jump that it cannot find on its own.
+  # One flag is made per entry, named <column>_over_<cut-off>.
   thresholds:
     temperature: 90                          # degrees C
     vibration: 80                            # mm/s (absolute value)
 
 # -----------------------------------------------------------------------------
-# preprocessing: cleaning, splitting, imputation, encoding, and scaling
+# preprocessing: cleaning and splitting (used by preprocessing.py)
+# These steps learn nothing from the data, so they run before the split.
 # -----------------------------------------------------------------------------
 preprocessing:
-  drop_leakage: true                         # drop features.exclude_leakage columns
-  fix_negative_vibration: true               # convert sign-flipped vibration to abs()
-  drop_duplicates: true                      # remove exact duplicate rows
-  id_column: machine_id                      # treated as categorical, never scaled
+  fix_negative_vibration: true               # convert sign-flipped vibration to abs() (6.7% of vibration is negative, see EDA)
+  drop_duplicates: true                      # remove exact duplicate rows (also stops one reading landing in both train and test)
+  id_column: machine_id                      # machine identifier: rows are sorted by it, rolling features are made per machine, and it is never scaled
   split:
-    strategy: stratified                     # "stratified" or "time"
+    strategy: stratified                     # "stratified" (random, keeps the 19.7% "Yes" share in both parts) or "time" (earliest rows train, latest rows test)
     test_size: 0.2                           # fraction reserved for test set
     random_state: 42                         # seed for reproducible stratified splits
 
 # -----------------------------------------------------------------------------
 # feature_engineering: row-level features only (used by feature_engineering.py)
+# Every feature here depends on one row, or on earlier rows of the same machine,
+# and never on the target, so it is safe to build before the split.
 # -----------------------------------------------------------------------------
 feature_engineering:
-  add_threshold_flags: true                  # temperature_over_90, vibration_over_80
-  add_rolling_features: false                # looks at earlier rows, so off by default
-  rolling_columns: [temperature, vibration]
-  rolling_windows: [3, 5, 10]
-  binning: {}                                # fixed edges, e.g. temperature: [60, 75, 90]
-  drop_columns: []
+  add_threshold_flags: true                  # temperature_over_90, vibration_over_80 (cut-offs in features.thresholds)
+  add_rolling_features: false                # mean of the last N readings per machine; looks at earlier rows, so off by default
+  rolling_columns: [temperature, vibration] # columns to average (used only when add_rolling_features is true)
+  rolling_windows: [3, 5, 10]                # window sizes in readings, one column per column and window, e.g. temperature_roll5_mean
+  binning: {}                                # fixed bin edges per column, e.g. temperature: [60, 75, 90] adds temperature_bin
+  drop_columns: []                           # columns to remove after the features above are built (a dropped column can still feed a feature)
 
 # -----------------------------------------------------------------------------
 # transformation: fitted on the TRAIN split only (used by transformation.py)
+# It sits inside each model's pipeline, so it is also refitted in every
+# cross-validation fold and never sees the test rows.
 # -----------------------------------------------------------------------------
 transformation:
-  imputer_strategy: sample                   # "sample" (random known value, keeps the shape), "mean", "median", or "most_frequent"
-  add_missing_indicator: false               # add binary missingness indicator columns
+  imputer_strategy: sample                   # how null temperatures are filled: "sample" (random known value, keeps the shape), "mean", "median", or "most_frequent"
+  add_missing_indicator: false               # true = add a 0/1 "was null" column for each column that had nulls
   scaler: standard                           # "standard", "minmax", "robust", or "none". Only Logistic Regression uses it: the tree models set scaler_override = "none" in their class (EDA Step 5.3)
-  encode_machine_id: false                   # true = one-hot encode machine_id; false = drop it
+  encode_machine_id: false                   # true = one-hot encode machine_id; false = drop it (no effect found in the EDA)
 
 # -----------------------------------------------------------------------------
 # models: shared training settings (used by models/base_model.py)
+# Each model below has "params" (the values used when tuning is off) and
+# "param_grid" (the values the tuning search picks from).
 # -----------------------------------------------------------------------------
 models:
-  cv_folds: 5
+  cv_folds: 5                                # stratified folds for cross-validation and tuning
   scoring: balanced_accuracy                 # "balanced_accuracy", "f1", "recall", "precision", "roc_auc", or "average_precision" (target is imbalanced, ~20% positive)
-  random_state: 42
+  random_state: 42                           # seed for the folds, the search and the models
   tuning:
-    enabled: true
-    method: random                           # "grid" or "random"
-    n_iter: 10                               # random search only
+    enabled: true                            # false = train once with "params" and skip the search
+    method: random                           # "grid" (every combination) or "random" (a sample of them)
+    n_iter: 10                               # combinations tried by the random search (never more than the grid holds)
 
-  gradient_boosting:                         # models/gradient_boosting.py
+  gradient_boosting:                         # models/gradient_boosting.py (HistGradientBoostingClassifier)
     params:
-      learning_rate: 0.1
-      max_iter: 200
-      max_depth: 6
-      class_weight: balanced
+      learning_rate: 0.1                     # how much each new tree corrects; lower is slower but steadier
+      max_iter: 200                          # number of boosting rounds (trees)
+      max_depth: 6                           # depth limit of each tree
+      class_weight: balanced                 # a "Yes" reading counts about 4 times as much as a "No"
     param_grid:
       learning_rate: [0.03, 0.1, 0.3]
       max_iter: [100, 200, 400]
@@ -112,20 +121,20 @@ models:
 
   logistic_regression:                       # models/logistic_regression.py
     params:
-      C: 1.0
-      max_iter: 1000
+      C: 1.0                                 # inverse regularisation strength; smaller = simpler model
+      max_iter: 1000                         # solver iterations allowed before it must converge
       class_weight: balanced
-      solver: lbfgs
+      solver: lbfgs                          # optimisation algorithm
     param_grid:
       C: [0.01, 0.1, 1.0, 10.0]
       solver: [lbfgs, liblinear]
 
   random_forest:                             # models/random_forest.py
     params:
-      n_estimators: 200
+      n_estimators: 200                      # number of trees
       max_depth: 10                          # limits stop the trees memorising the training rows (see README)
-      min_samples_leaf: 20
-      max_features: sqrt
+      min_samples_leaf: 20                   # smallest number of rows allowed in a leaf
+      max_features: sqrt                     # features each split may look at
       class_weight: balanced
     param_grid:
       n_estimators: [100, 200, 400]
@@ -148,5 +157,8 @@ inference:
   input_path: inference/input.csv            # CSV of readings to predict, one per row, no target column
   output_path: inference/predictions.csv     # input columns plus the probability and the predicted class
 
+# -----------------------------------------------------------------------------
+# logging: console and file log (used by utils/logger.py)
+# -----------------------------------------------------------------------------
 logging:
   level: INFO                                # "DEBUG", "INFO", "WARNING", "ERROR", or "CRITICAL"
