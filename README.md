@@ -49,8 +49,8 @@ On Windows PowerShell without `make`, use `docker compose build pipeline` then `
 ```mermaid
 flowchart TD
     A[Raw CSV data] --> B[data_loader: load into SQLite and read back]
-    B --> C[preprocessing.clean: drop leaking columns and duplicates, fix negative vibration]
-    C --> D[feature_engineering: add the two threshold flags]
+    B --> C[preprocessing.clean: drop duplicates, fix negative vibration]
+    C --> D[feature_engineering: add the two threshold flags, keep only the chosen columns]
     D --> E[preprocessing.split: stratified train and test split]
     E -- train rows --> F[Model pipeline: impute and scale, then classifier, tuned with cross validation]
     E -- test rows --> G[evaluation: metrics, thresholds, feature importance]
@@ -61,8 +61,8 @@ flowchart TD
 ```
 
 1. `data_loader`: loads the CSV into SQLite once and reads it back with SQL.
-2. `preprocessing.clean`: drops the five leaking columns and duplicate rows, and converts negative `vibration` with `abs()`.
-3. `feature_engineering`: adds the two threshold features.
+2. `preprocessing.clean`: drops duplicate rows and converts negative `vibration` with `abs()`.
+3. `feature_engineering`: adds the two threshold features, then keeps only the columns listed in `features.sensors` (plus the id, timestamp and target). Everything else, including the five leaking columns, is discarded.
 4. `preprocessing.split`: stratified train/test split (80/20, seeded).
 5. `transformation`: imputes `temperature`, scales and encodes. It sits inside each model's pipeline, so it is fitted on the training rows only, including in every cross-validation fold.
 6. `models`: trains and tunes Logistic Regression, Random Forest and Gradient Boosting (random search, 5-fold stratified cross-validation).
@@ -87,7 +87,7 @@ The full analysis, with plots and an insight under each output, is in `eda.ipynb
 - **Invalid values:** 6.7% of `vibration` is negative, with the same spread and maintenance rate as the positive values, so we use `abs()`.
 - **Outliers:** all the high `temperature` and `vibration` outliers need maintenance, so they are kept.
 - **The effect is a jump:** the maintenance rate is flat, then 100% at or above 90 °C and at or above 80 mm/s. These two levels explain 40.6% of the maintenance readings. Another 4.7% are readings at or above 90 °C whose temperature is null (all 922 have `anomaly_flag` = 1 and need maintenance), and the sensors do not explain the other 54.7%.
-- **Leakage:** the five derived columns (`machine_status`, `anomaly_flag`, `predicted_remaining_life`, `failure_type`, `downtime_risk`) determine the target exactly, so they are excluded.
+- **Leakage:** the five derived columns (`machine_status`, `anomaly_flag`, `predicted_remaining_life`, `failure_type`, `downtime_risk`) determine the target exactly, so they are not in the list of columns the models may use (`features.sensors`).
 - **No effect of machine or time** (chi-square p-values 0.24, 0.35 and 0.72), and the sensors are not correlated with each other.
 
 ## Explanation and justification of the engineered features

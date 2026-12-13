@@ -12,10 +12,12 @@ Run from the project root:
 
 The rows go through the same steps as in training, so the model sees the same
 kind of input:
-  1. Preprocessor.clean: drops the leakage columns if they are present and
-     converts negative vibration with abs(). Duplicate rows are kept and the
-     original row order is restored, so the output lines up with the input.
-  2. FeatureEngineer.transform: adds the same threshold flags as in training.
+  1. Preprocessor.clean: converts negative vibration with abs(). Duplicate
+     rows are kept and the original row order is restored, so the output
+     lines up with the input.
+  2. FeatureEngineer.transform: adds the same threshold flags as in training
+     and keeps only the columns listed in ``features.sensors``, so any extra
+     column in the input (for example a leaking one) is ignored.
   3. The saved pipeline imputes and scales the rows with the values it learned
      from the training split, then predicts. Nothing is refitted on the new rows.
 """

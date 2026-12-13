@@ -136,11 +136,18 @@ class FeatureEngineer:
         (shared with the rest of the pipeline); everything else comes from
         ``feature_engineering``.
 
+        ``features.sensors`` is the allow-list of raw columns the models may
+        use. It must not be empty: with no list every column would be kept,
+        including the derived ones that give the target away.
+
         Args:
             config: Full configuration dictionary.
 
         Returns:
             Configured ``FeatureEngineer`` instance.
+
+        Raises:
+            ValueError: If the config is malformed or ``features.sensors`` is empty.
         """
         try:
             thresholds = config["features"].get("thresholds", {})
@@ -155,6 +162,12 @@ class FeatureEngineer:
             raise ValueError(
                 "Invalid config structure for FeatureEngineer.from_config."
             ) from exc
+
+        if not sensor_columns:
+            raise ValueError(
+                "features.sensors is empty. List the raw columns the models "
+                "should use; every column that is not listed is discarded."
+            )
 
         return cls(
             thresholds=thresholds,

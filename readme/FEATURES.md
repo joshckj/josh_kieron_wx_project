@@ -19,7 +19,7 @@ The model inputs are the five sensors and two new threshold features. They are b
 
 | Columns | Reason |
 | --- | --- |
-| `machine_status`, `anomaly_flag`, `predicted_remaining_life`, `failure_type`, `downtime_risk` | They determine the target exactly (data leakage). Listed in `features.exclude_leakage`. |
+| `machine_status`, `anomaly_flag`, `predicted_remaining_life`, `failure_type`, `downtime_risk` | They determine the target exactly (data leakage). Not listed in `features.sensors`, so the column selection discards them. |
 | `machine_id`, `timestamp` | No significant effect on the target. `encode_machine_id` is `false`, so `machine_id` is dropped. |
 
 `humidity`, `pressure` and `energy_consumption` showed no difference between the classes but are kept for now. Their importance is checked with permutation importance, and they can be removed in `features.sensors`.
@@ -41,7 +41,7 @@ Leakage means the model learns from information it would not have when it makes 
 
 | Risk | How it is handled |
 | --- | --- |
-| Columns that give away the target | The five derived columns determine `maintenance_required` exactly ([FINDINGS.md](FINDINGS.md)), so `Preprocessor.clean` drops them before anything else. |
+| Columns that give away the target | The five derived columns determine `maintenance_required` exactly ([FINDINGS.md](FINDINGS.md)), so they are left out of `features.sensors`, the list of columns the models may use. Every column that is not listed is discarded in `FeatureEngineer.transform`, before the split, and a new column in the data stays out until someone lists it. |
 | Statistics learned from the test rows | The split is made before anything is fitted. The imputer and the scaler sit inside each model's pipeline, so they are fitted on the training rows only, and refitted in every cross-validation fold. |
 | Steps before the split | Only steps that learn nothing from the data run before the split: `abs()` on vibration, the threshold flags (fixed cut-offs from the config) and dropping exact duplicate rows. None of them uses the target. Dropping duplicates before the split also stops the same reading from appearing in both train and test. |
 | Features that look at other rows | The rolling-window features are switched off (`add_rolling_features: false`). |

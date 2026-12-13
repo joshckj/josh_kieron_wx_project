@@ -2,8 +2,9 @@
 
 Provides a configurable ``Preprocessor`` class that handles the *stateless*
 steps that are safe to run before splitting:
-  1. Cleaning (dropping leakage columns, fixing sign-flipped vibration
-     readings, deduplicating, parsing timestamps, and sorting).
+  1. Cleaning (fixing sign-flipped vibration readings, deduplicating,
+     parsing timestamps, and sorting). Which columns the models use is decided
+     later, by the allow-list ``features.sensors`` in ``FeatureEngineer``.
   2. Train/test splitting (stratified or chronological).
 
 Anything that learns from the data (imputation, encoding, scaling) lives in
@@ -29,10 +30,8 @@ class Preprocessor:
 
     Args:
         target_column: Name of the target column.
-        leakage_columns: Columns to drop during ``clean()`` to prevent leakage.
         id_column: Machine identifier column.
         timestamp_column: Datetime column used for sorting and time-based splits.
-        drop_leakage: Whether to drop ``leakage_columns`` in ``clean()``.
         fix_negative_vibration: Whether to convert negative ``vibration``
             readings using ``abs()`` in ``clean()``.
         drop_duplicates: Whether to drop exact duplicate rows in ``clean()``.
@@ -44,10 +43,8 @@ class Preprocessor:
     def __init__(
         self,
         target_column: str = "maintenance_required",
-        leakage_columns: Optional[List[str]] = None,
         id_column: str = "machine_id",
         timestamp_column: str = "timestamp",
-        drop_leakage: bool = True,
         fix_negative_vibration: bool = True,
         drop_duplicates: bool = True,
         split_strategy: str = "stratified",
@@ -65,10 +62,8 @@ class Preprocessor:
             )
 
         self.target_column = target_column
-        self.leakage_columns = list(leakage_columns or [])
         self.id_column = id_column
         self.timestamp_column = timestamp_column
-        self.drop_leakage = drop_leakage
         self.fix_negative_vibration = fix_negative_vibration
         self.drop_duplicates = drop_duplicates
         self.split_strategy = split_strategy
@@ -98,10 +93,8 @@ class Preprocessor:
 
         return cls(
             target_column=feat_cfg["target"],
-            leakage_columns=feat_cfg.get("exclude_leakage", []),
             id_column=prep_cfg.get("id_column", "machine_id"),
             timestamp_column=data_cfg.get("timestamp_column", "timestamp"),
-            drop_leakage=prep_cfg.get("drop_leakage", True),
             fix_negative_vibration=prep_cfg.get("fix_negative_vibration", True),
             drop_duplicates=prep_cfg.get("drop_duplicates", True),
             split_strategy=split_cfg.get("strategy", "stratified"),
@@ -125,13 +118,6 @@ class Preprocessor:
             raise ValueError("Input DataFrame is empty; cannot clean data.")
 
         cleaned = df.copy()
-
-        # Drop derived columns that leak the target before any downstream work.
-        if self.drop_leakage and self.leakage_columns:
-            to_drop = [col for col in self.leakage_columns if col in cleaned.columns]
-            if to_drop:
-                cleaned = cleaned.drop(columns=to_drop)
-                logger.info("Dropped leakage columns: %s", to_drop)
 
         # Negative vibration readings mirror the positive distribution (sign-flip
         # sensor artifact), so taking abs() restores true vibration magnitude.
