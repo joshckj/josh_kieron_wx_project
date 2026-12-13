@@ -42,7 +42,7 @@ help:
 	@echo                        add MODEL=..., INPUT=inference/... or OUTPUT=inference/... to change them
 	@echo   make logs            view the latest run log in logs/runs/
 	@echo   make logs-config     view the latest config.yaml snapshot in logs/configs/
-	@echo   make logs-eval       view the latest evaluation report in logs/evaluations/
+	@echo   make logs-eval       view the evaluation report of each model in logs/evaluations/
 
 # ---------------------------------------------------------------------------
 # Development container
@@ -117,6 +117,6 @@ logs:
 logs-config:
 	@ls -t logs/configs/config_*.yaml 2>/dev/null | head -n 1 | xargs -r cat
 
-# Print the most recent evaluation report from logs/evaluations/
+# Print the evaluation report of each model from logs/evaluations/ (written by the last run)
 logs-eval:
-	@ls -t logs/evaluations/eval_*.json 2>/dev/null | head -n 1 | xargs -r cat
+	@if ls logs/evaluations/*_report.txt >/dev/null 2>&1; then cat logs/evaluations/*_report.txt; else echo No evaluation reports yet. Run make deploy first.; fi

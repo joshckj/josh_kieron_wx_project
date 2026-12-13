@@ -40,6 +40,6 @@ Thumbs.db
 
 # Files the pipeline writes when it runs
 data/machine_readings.db
-reports/
+logs/
 saved_models/archive/
 inference/predictions.csv
