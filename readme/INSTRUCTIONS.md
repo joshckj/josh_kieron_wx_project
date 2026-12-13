@@ -88,7 +88,7 @@ For each model the run prints a report with recall, precision, F1, PR-AUC, the c
 
 | Column | Meaning |
 | --- | --- |
-| `maintenance_required_probability` | The model's probability that the reading needs maintenance |
+| `maintenance_required_probability` | The model's score for the reading needing maintenance. The class weights raise it (readings below both cut-offs get about 0.37 although 12.7% of them need maintenance), so use it to rank readings and to set the threshold, not as a true probability |
 | `predicted_maintenance_required` | 1 if the probability is at or above `evaluation.threshold` (0.5), else 0 |
 
 The rows go through the same cleaning and feature engineering as in training, and the saved pipeline imputes and scales them with the values it learned from the training split. Nothing is retrained.
@@ -109,12 +109,12 @@ The default model and the input and output paths are in the `inference` section 
 Every run automatically saves timestamped outputs under `logs/`:
 - `logs/runs/run_<timestamp>.log` — execution logs
 - `logs/configs/config_<timestamp>.yaml` — snapshot of `config/config.yaml` used for that run
-- `logs/evaluations/eval_<timestamp>.json` — evaluation reports
+- `logs/evaluations/<model>_report.txt`, `<model>_metrics.json` and `<model>_thresholds.csv` — the evaluation report of each model (the next run overwrites them)
 
 ```bash
 make logs             # view the latest execution log
 make logs-config      # view the latest config.yaml snapshot
-make logs-eval        # view the latest evaluation report
+make logs-eval        # view the evaluation report of each model
 ```
 
 ## How to start the development environment
@@ -140,12 +140,13 @@ Add `--env-file config/.env` to the `docker run` command to use the AI assistant
 
 ### Reproducing the experiments behind the model choices
 
-`experiments/model_comparison.py` produces the numbers in [MODELS.md](MODELS.md) for the models that are not in the pipeline and for the choice of tuning metric. It uses the same cleaning, features, split and transformation as the pipeline, and saves nothing. It needs the development packages (`requirements-dev.txt`, or the development container). It takes several minutes.
+`experiments/model_comparison.py` produces the numbers in [MODELS.md](MODELS.md) for the models that are not in the pipeline, for the choice of tuning metric, and for the check that the random split does not flatter the scores. It uses the same cleaning, features, split and transformation as the pipeline, and saves nothing. It needs the development packages (`requirements-dev.txt`, or the development container). It takes several minutes.
 
 ```bash
-python -m experiments.model_comparison                  # both experiments
+python -m experiments.model_comparison                  # all three experiments
 python -m experiments.model_comparison --only others    # only the models that are not in the pipeline
 python -m experiments.model_comparison --only scoring   # only the tuning metric
+python -m experiments.model_comparison --only split     # only the random split against a time-based split
 ```
 
 With Docker, build the development image first (see above), then run the command in a new container: `docker run --rm -v "${PWD}:/app" egt309_dev python -m experiments.model_comparison`.
@@ -156,6 +157,6 @@ JupyterLab includes Jupyter AI, a chat sidebar that uses Claude.
 
 1. Copy `config/.env.example` to `config/.env` and paste your Anthropic API key. `config/.env` is ignored by git and docker, so the key is never committed or built into the image.
 2. Run `make full-dev` and open JupyterLab.
-3. Click the chat icon in the left sidebar and start typing. The assistant uses `claude-sonnet-5-5`, set in `build/dev.Dockerfile`. Do not pick a model from the settings dropdown, because that list only has retired models.
+3. Click the chat icon in the left sidebar and start typing. The assistant uses `claude-sonnet-5-5`, set in `src/utils/jupyter_server_config.py` (the development image copies this file into JupyterLab). Do not pick a model from the settings dropdown, because that list is out of date.
 
 In a notebook cell, run `%load_ext jupyter_ai_magics`, then start a cell with `%%ai anthropic-chat:claude-sonnet-5-5` to ask a question. Notebook content sent to the assistant goes to Anthropic.

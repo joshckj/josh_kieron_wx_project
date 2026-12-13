@@ -19,9 +19,16 @@ The metrics are computed in `src/evaluation/evaluate.py` on the test split (20,0
 | **Balanced accuracy** | The average of the recall on "Yes" and the recall on "No" | Used to score cross-validation and tuning (`models.scoring`). It cannot be gamed: flagging every reading gives recall 1.0 but balanced accuracy only 0.5, and flagging none gives 0.5 too. Tuning on recall alone would pick the model that flags everything. |
 | **Confusion matrix** | The counts of correct alerts, missed readings and false alarms | Turns the rates into numbers the maintenance team can picture. |
 
+**How the metrics are used together.** Recall is the metric the result is judged by, because it measures the failure the alert system must prevent. It cannot choose between these models, because all three reach the same recall (0.407, limited by the sensors, see below). So each metric has its own job:
+- **Balanced accuracy** scores the tuning and the cross-validation, because it cannot be gamed by flagging everything or nothing.
+- **Precision and PR-AUC** compare the models once recall is tied: precision shows the cost of false alarms, and PR-AUC shows how well each model ranks the readings.
+- **Recall** is reported for every model and at every threshold in the threshold table, so the company can see what it would gain by accepting more false alarms.
+
 ## Threshold
 
 A reading is predicted "Yes" when the predicted probability is at or above `evaluation.threshold` (0.5). The report also shows precision and recall at thresholds from 0.1 to 0.9. A lower threshold catches more of the readings that need maintenance but raises more false alarms. The threshold can be changed in `config/config.yaml` without retraining, so the company can choose the balance it wants.
+
+**The probabilities are scores, not true probabilities.** `class_weight: balanced` raises them: the readings below both cut-offs get about 0.37 although 12.7% of them need maintenance (a Random Forest trained without class weights gives 0.128). The class weights did not change recall, precision or PR-AUC at the 0.5 threshold in our tests, so they are kept as the usual answer to an imbalanced target, but a value of 0.37 should be read as a ranking score.
 
 ## Results on the test split (threshold 0.5)
 
@@ -36,7 +43,7 @@ These are the saved models in `saved_models/`: trained with hyper-parameter tuni
 All three models beat the baselines by a wide margin (PR-AUC about 0.6 against 0.197), and all three reach almost the same recall and precision at the 0.5 threshold. The EDA explains why:
 
 - The test split has 1,606 readings at or above 90 °C or 80 mm/s. Almost all of them need maintenance, and these are the readings every model flags. At the 0.5 threshold, all three models have in effect learned the rule that the EDA found.
-- The other 2,335 readings that need maintenance are below both cut-offs. For these, the sensor values are the same as for the readings that need no maintenance (EDA Step 4.3, Insight 10), so no model can separate them with the sensors alone. A recall of about 0.41 is the limit of what the sensors can show, not a sign that the models are poorly built. The derived columns would raise it, but they leak the target ([FINDINGS.md](FINDINGS.md)).
+- The other 2,335 readings that need maintenance are below both cut-offs. 172 of them are hot readings hidden by a null temperature (`anomaly_flag` = 1, EDA Step 4.6), which no model can see. For the other 2,163, the sensor values are the same as for the readings that need no maintenance (EDA Steps 4.3 and 4.6), so no model can separate them with the sensors alone. A recall of about 0.41 is the limit of what the sensors can show with the null temperatures (about 0.45 if they were all known), not a sign that the models are poorly built. The derived columns would raise it, but they leak the target ([FINDINGS.md](FINDINGS.md)).
 
 The models differ a little when the threshold is lowered to 0.4:
 
@@ -46,7 +53,7 @@ The models differ a little when the threshold is lowered to 0.4:
 | Gradient Boosting | 0.423 | 0.828 | 2,012 |
 | Random Forest | 0.430 | 0.780 | 2,172 |
 
-Logistic Regression gives every reading below both cut-offs almost the same probability, so it can only flag all of them or none of them: at 0.3 it flags all 20,000 readings. The tree models give these readings different probabilities, so at 0.4 they catch 60 to 80 more of the readings that need maintenance, at the cost of 400 to 560 more false alarms. The gain is small because the tuned models are small (see "The tuning metric" below).
+Logistic Regression gives the readings below both cut-offs probabilities between 0.34 and 0.40, so the 0.1 steps of the table jump from 1,608 readings flagged at 0.4 to all 20,000 at 0.3. On a finer threshold it can trade too (0.39: 1,854 flagged, recall 0.416, precision 0.883; 0.38: 5,400 flagged, recall 0.535, precision 0.390; set `evaluation.threshold` in `config/config.yaml` and run `--mode evaluate` to see it), but the extra readings are almost a random pick: about 13% of them need maintenance, against 12.7% of all readings below both cut-offs. The tree models give these readings more varied probabilities, so at 0.4 they catch 60 to 90 more of the readings that need maintenance, at the cost of 340 to 460 more false alarms. That is about 5 false alarms for each extra reading found (15% to 16% of the extra readings need maintenance). The gain is small because the sensors do not separate these readings and because the tuned models are small (see "The tuning metric" below).
 
 ## The tuning metric
 
@@ -78,7 +85,51 @@ Before the random draw, the null temperatures were filled with the median. The P
 
 - **Why the median scored higher.** Every null temperature became exactly 75.09, so the trees could pick the filled rows out and treat them as "temperature unknown". That is useful: the unknown rows contain the breaches that could not be seen (19.4% of the null rows need maintenance, against 13.9% of the known readings below 90 °C). The random draw spreads the filled rows over the whole range, which removes the spike but also removes this hidden flag.
 - **The fix keeps both.** A "was missing" column (`transformation.add_missing_indicator: true`) gives the models the same information openly, and it is known when a new reading arrives, so it is not leakage. With it, the random draw scores 0.614 to 0.615 on all three models, as high as the median did, and the distribution keeps its shape. The cost is some precision for the tree models (Gradient Boosting 0.935, Random Forest 0.982) and a slightly higher recall (0.410 to 0.415).
-- **Not applied yet.** The saved models and the results in this document use the random draw without the missing column, which is the current setting in `config/config.yaml`.
+- **Decision.** We keep the random draw without the missing column for all three models (`transformation.imputer_strategy: sample` and `add_missing_indicator: false` in `config/config.yaml`). The saved models and every result in this document use it. The strengths and weaknesses of this choice are below.
+
+### Why we keep the random draw: strengths and weaknesses
+
+**Strengths**
+
+| Strength | Evidence |
+| --- | --- |
+| It keeps the shape of the temperature distribution | The standard deviation is 10.05 against 10.04 before filling, and 4.0% of the rows are within 0.5 of the median against 3.9%. The median fill gives 9.31 and 17.4% ([FINDINGS.md](FINDINGS.md), EDA Step 3.5). |
+| It fits what the EDA found about the nulls | The nulls look random (chi-square p = 0.31 for the class and 0.90 for the machine), and nothing predicts temperature. A draw from the known training readings is therefore as good a guess as any other, and it does not invent a single value for 14% of the rows. |
+| One rule for all three models | The same imputer is fitted on the training rows only, inside each model's pipeline and in every cross-validation fold. The model comparison is not decided by a difference in preprocessing. |
+| The models cannot lean on a filler artefact | With the median, every filled row has exactly the same value (75.09), so the trees can pick them out and use them as a hidden "was missing" signal. The scores then partly reflect how the nulls were filled. With the draw, the scores come from the sensor values and the two flags. |
+| It works on a single new reading | It needs no row order and no neighbouring rows, unlike forward fill or the average of the neighbours. |
+| It is neutral or better for two of the three models | Logistic Regression is not affected. Gradient Boosting with the saved settings has a higher PR-AUC with the draw than with the median: 0.588 against 0.574 (5-fold cross-validation on the training split only). This depends on the settings: with the untuned starting settings in the table above, Gradient Boosting scores higher with the median (0.614 against 0.599). |
+
+**Weaknesses**
+
+| Weakness | Evidence and effect |
+| --- | --- |
+| A higher error for each filled value | RMSE 14.2 against 10.1 for the median. This is the price of keeping the distribution, because the true value cannot be predicted. |
+| Random Forest is less precise than with the median | Mean of 4 random splits (saved settings, no tuning, test split): precision 0.986 against 0.996, PR-AUC 0.598 against 0.614, and about 23.5 against 6.5 false alarms per 20,000 readings. 5-fold cross-validation on the training split agrees: PR-AUC 0.595 against 0.612 and precision 0.982 against 0.996. Recall does not change. |
+| A drawn value can look like a breach | 731 training rows get a drawn temperature of 90 or more, and only 17.6% of them need maintenance, so the trees see "hot, but no maintenance" rows. 10 of the 14 Random Forest false alarms in the test split are readings with a null temperature. The two flags are not affected, because they are made before the nulls are filled. |
+| The hidden hot readings stay hidden | The 922 readings at or above 90 °C with a null temperature ([FINDINGS.md](FINDINGS.md)) cannot be recovered by any filling method. Only a "was missing" signal ranks them higher, and that costs precision (see above). |
+| A single blank temperature always gets the same fill | The imputer is seeded on every call, so one reading with a blank temperature always receives the same drawn value, while in a batch each row gets a different draw. In our check this did not change a decision (0 of 2,000 blank-temperature readings were flagged), but the score of such a reading depends on the batch. |
+| Tuning cannot see the difference | `balanced_accuracy` gives every imputer the same score (0.7027 or 0.7024), so tuning would never have chosen between them. |
+
+**The alternatives for Random Forest** (mean of 4 random splits, saved settings, no tuning, test split, per 20,000 readings). These were one-off checks made for this document and are not part of `experiments/model_comparison.py`.
+
+| Imputer of `temperature` | Precision | PR-AUC | False alarms |
+| --- | --- | --- | --- |
+| Random draw (the saved models) | 0.986 | 0.598 | 23.5 |
+| Median | 0.996 | 0.614 | 6.5 |
+| Mean | 0.995 | 0.613 | 7.3 |
+| Random draw capped below 90 | 0.995 | 0.595 | 7.5 |
+| Raw temperature dropped, the 90 °C flag kept | 0.995 | 0.595 | 8.8 |
+| Median or draw + "was missing" column | 0.971 to 0.975 | 0.613 to 0.614 | 42 to 48 |
+| A value of -1 for the nulls | 0.966 to 0.978 | 0.614 | 36 to 56 |
+
+**Why we did not switch.**
+- The median and the mean give Random Forest a better score, but they put 14% of the rows on one value, and with the saved settings they would lower Gradient Boosting's score, so they would need a different imputer for each model.
+- The capped draw and dropping the raw temperature fix the precision, but they do not recover the PR-AUC, and the capped draw needs a new class.
+- The "was missing" column and the -1 value raise the PR-AUC, but they cost precision.
+- Every alternative changes the saved models and would need a new search for the best settings and new numbers for every model. The gain is small, because recall is the same (0.407) with every imputer.
+
+**When to revisit it.** If the company cares more about false alarms than about missed readings, Random Forest could use the median through a small per-model setting, like the `scaler_override` that Logistic Regression already has. The models would then be tuned again.
 
 ## Which features contribute most
 
@@ -92,6 +143,6 @@ The problem statement asks which features contribute most to `maintenance_requir
 | `vibration_over_80` | 0.076 | 0.002 | 0.089 |
 | `humidity`, `pressure`, `energy_consumption` | 0.002 or less | 0.004 or less | 0.002 or less |
 
-- **Temperature is the most important feature, and vibration is second, in all three models.** Each model takes the information from either the raw sensor or its flag, and once one of the two is used, the other adds little because they hold the same information. Logistic Regression and Gradient Boosting rely on the two flags. Random Forest also uses the raw `vibration` (0.024) and `temperature` (0.012) a little, to separate readings near the cut-offs.
+- **Temperature is the most important feature, and vibration is second, in all three models.** Each model takes the information from either the raw sensor or its flag, and once one of the two is used, the other adds little because they hold the same information. Logistic Regression and Gradient Boosting rely on the two flags. Random Forest also uses the raw `vibration` (0.024) and `temperature` (0.012) a little, to separate readings near the cut-offs. Grouped by sensor (a one-off check that shuffles a sensor together with its flag), temperature costs 0.355, 0.332 and 0.269 of PR-AUC (Logistic Regression, Gradient Boosting, Random Forest) and vibration costs 0.094, 0.153 and 0.219. The order is the same, and Random Forest relies on vibration more than the per-column table shows.
 - **`humidity`, `pressure` and `energy_consumption` contribute almost nothing**, as the EDA found (Step 4.2). They are kept in `features.sensors` so that this can be shown, and they can be removed there.
 - `timestamp` and `machine_id` also appear in the report, with an importance of 0.000. Permutation importance shuffles the columns given to the whole pipeline, and the transformation step drops these two columns (`encode_machine_id: false`), so shuffling them cannot change the result. The 0.000 confirms that the models do not use them.
