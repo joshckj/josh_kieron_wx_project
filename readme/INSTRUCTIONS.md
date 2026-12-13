@@ -142,14 +142,18 @@ Add `--env-file config/.env` to the `docker run` command to use the AI assistant
 
 `experiments/model_comparison.py` produces the numbers in [MODELS.md](MODELS.md) for the models that are not in the pipeline, for the choice of tuning metric, and for the check that the random split does not flatter the scores. It uses the same cleaning, features, split and transformation as the pipeline, and saves nothing. It needs the development packages (`requirements-dev.txt`, or the development container). It takes several minutes.
 
+On a normal laptop `others` takes about a minute and `split` about four minutes. `scoring` tunes six models, so it takes longer. Run one experiment at a time: two runs at once can lock the SQLite file.
+
 ```bash
-python -m experiments.model_comparison                  # all three experiments
+make compare-models                                     # Docker, all three experiments
+make compare-models ONLY=others                         # Docker, one experiment: others, scoring or split
+python -m experiments.model_comparison                  # without Docker, all three experiments
 python -m experiments.model_comparison --only others    # only the models that are not in the pipeline
 python -m experiments.model_comparison --only scoring   # only the tuning metric
 python -m experiments.model_comparison --only split     # only the random split against a time-based split
 ```
 
-With Docker, build the development image first (see above), then run the command in a new container: `docker run --rm -v "${PWD}:/app" egt309_dev python -m experiments.model_comparison`.
+On Windows PowerShell without `make`: `docker compose build pipeline`, then `docker compose run --rm pipeline python -m experiments.model_comparison` (add `--only others`, `--only scoring` or `--only split` to run one experiment).
 
 ### AI assistant in JupyterLab (optional)
 

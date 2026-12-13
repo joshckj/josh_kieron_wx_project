@@ -159,7 +159,7 @@ We tested the other common classifiers on the same split and the same 7 inputs, 
 | Model | Recall | Precision | F1 | PR-AUC | Trains in | Why it is not in the pipeline |
 | --- | --- | --- | --- | --- | --- | --- |
 | Decision Tree (depth 10, leaf 20) | 0.416 | 0.891 | 0.567 | 0.580 | 0.7 s | Less precise and less stable than the forest, which averages many trees (see "Why not a single decision tree" above) |
-| Extra Trees (200 trees, depth 10) | 0.407 | 0.999 | 0.579 | 0.600 | 1.6 s | Scores the same as Random Forest. It is a second forest, so it would add a model to explain and nothing new to learn |
+| Extra Trees (200 trees, depth 10) | 0.407 | 0.999 | 0.579 | 0.600 | 1.6 s | Scores the same as Random Forest on recall and PR-AUC, and has a higher precision (0.999 against 0.991). It is a second forest, so it would add a model to explain and no new kind of model to compare |
 | AdaBoost (100 stumps) | 0.407 | 0.999 | 0.579 | 0.523 | 8.6 s | The lowest PR-AUC of all, and slower than Gradient Boosting, which is the stronger boosting method |
 | k-Nearest Neighbours (k = 25) | 0.407 | 0.999 | 0.579 | 0.581 | 0.3 s | Compares distances, but 3 of the 5 sensors are unrelated noise (EDA Step 4.2), so they add noise to every distance. The saved model has to keep all 80,000 training rows |
 | Gaussian Naive Bayes | 0.407 | 0.999 | 0.579 | 0.599 | 0.05 s | Scores the same as Logistic Regression, which is also simple and fast. Naive Bayes probabilities tend to be pushed towards 0 and 1, so they are less useful for the threshold table |
