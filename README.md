@@ -48,16 +48,16 @@ On Windows PowerShell without `make`, use `docker compose build pipeline` then `
 
 ```mermaid
 flowchart TD
-    A["data/proj_machine_readings.csv<br/>100,000 readings"] --> B["data_loader<br/>CSV to SQLite, read back with SQL"]
-    B --> C["preprocessing.clean<br/>drop 5 leaking columns and duplicates, abs() on vibration"]
-    C --> D["feature_engineering<br/>temperature_over_90, vibration_over_80"]
-    D --> E["preprocessing.split<br/>stratified 80/20, seeded"]
-    E -->|"train 80%"| F["Model pipeline per model<br/>transformation (impute, scale, encode) + classifier<br/>random search, 5-fold stratified CV"]
-    E -->|"test 20%"| G["evaluation<br/>recall, precision, F1, PR-AUC,<br/>confusion matrix, thresholds, feature importance"]
+    A[Raw CSV data] --> B[data_loader: load into SQLite and read back]
+    B --> C[preprocessing.clean: drop leaking columns and duplicates, fix negative vibration]
+    C --> D[feature_engineering: add the two threshold flags]
+    D --> E[preprocessing.split: stratified train and test split]
+    E -- train rows --> F[Model pipeline: impute and scale, then classifier, tuned with cross validation]
+    E -- test rows --> G[evaluation: metrics, thresholds, feature importance]
     F --> G
-    F --> H["saved_models/*.joblib"]
-    G --> I["logs/<br/>run log, config snapshot, report"]
-    H --> J["inference/predict.py<br/>inference/input.csv to predictions.csv"]
+    F --> H[Saved models]
+    G --> I[Run log, config snapshot and report in logs]
+    H --> J[predict.py: predict rows from input csv]
 ```
 
 1. `data_loader`: loads the CSV into SQLite once and reads it back with SQL.
