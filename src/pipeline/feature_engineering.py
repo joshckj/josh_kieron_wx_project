@@ -215,17 +215,49 @@ class FeatureEngineer:
                 f"Columns available: {sorted(df.columns)}"
             )
 
+    @staticmethod
+    def _flag_name(col: str, cutoff: float) -> str:
+        """Name of a threshold flag. 90.0 is written as 90, so the name stays ``temperature_over_90``."""
+        label = int(cutoff) if float(cutoff).is_integer() else cutoff
+        return f"{col}_over_{label}"
+
+    @staticmethod
+    def _bin_name(col: str) -> str:
+        """Name of a bin column, e.g. ``temperature_bin``."""
+        return f"{col}_bin"
+
+    @staticmethod
+    def _rolling_name(col: str, window: int) -> str:
+        """Name of a rolling-mean column, e.g. ``temperature_roll5_mean``."""
+        return f"{col}_roll{window}_mean"
+
+    def planned_columns(self) -> List[str]:
+        """Names of the columns that ``transform`` adds with the current settings.
+
+        They are known before any data is seen, so a caller (for example the
+        predictor) can tell which input columns are raw and which are built here.
+        """
+        names: List[str] = []
+        if self.add_threshold_flags:
+            names += [self._flag_name(col, cutoff) for col, cutoff in self.thresholds.items()]
+        names += [self._bin_name(col) for col in self.bin_edges]
+        if self.add_rolling_features:
+            names += [
+                self._rolling_name(col, window)
+                for col in self.rolling_columns
+                for window in self.rolling_windows
+            ]
+        return names
+
     def _add_threshold_flags(self, df: pd.DataFrame) -> pd.DataFrame:
         """Add a 0/1 column per threshold: 1 when the value is >= the cut-off."""
         self._require_columns(df, list(self.thresholds), "threshold flags")
 
         for col, cutoff in self.thresholds.items():
-            # 90.0 is written as 90 so the name stays temperature_over_90.
-            label = int(cutoff) if float(cutoff).is_integer() else cutoff
-            name = f"{col}_over_{label}"
-            # A missing reading (NaN) compares as False, so its flag is 0. This
-            # is deliberate: the imputed median (~75 C for temperature) would
-            # also be below the cut-off. Use preprocessing.add_missing_indicator
+            name = self._flag_name(col, cutoff)
+            # A missing reading (NaN) compares as False, so its flag is 0. This is
+            # deliberate: the flag is made before the nulls are filled, so a filled
+            # value can never fake a breach. Use transformation.add_missing_indicator
             # if you need to know the reading was missing.
             df[name] = (df[col] >= cutoff).astype(int)
             logger.info("Added threshold flag '%s'.", name)
@@ -236,7 +268,7 @@ class FeatureEngineer:
         self._require_columns(df, list(self.bin_edges), "bins")
 
         for col, edges in self.bin_edges.items():
-            name = f"{col}_bin"
+            name = self._bin_name(col)
             # Bin i holds values in [edges[i-1], edges[i]); 0 is below the first edge.
             binned = pd.Series(np.digitize(df[col], edges), index=df.index, dtype=float)
             df[name] = binned.where(df[col].notna())  # a missing reading has no bin
@@ -271,7 +303,7 @@ class FeatureEngineer:
         for col in self.rolling_columns:
             series = groups[col] if groups is not None else ordered[col]
             for window in self.rolling_windows:
-                name = f"{col}_roll{window}_mean"
+                name = self._rolling_name(col, window)
                 # Windows look backwards only (the default; never center=True),
                 # so a row only sees its own and earlier readings.
                 # min_periods=1 gives the first rows a mean of what exists so far

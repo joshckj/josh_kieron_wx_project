@@ -4,10 +4,9 @@ from typing import Any, Dict, Optional, Union
 
 import yaml
 
+from src.utils.paths import PROJECT_ROOT
 from src.utils.run_tracker import snapshot_config
 
-# Folder that holds config/, data/, src/ (two levels above this file).
-PROJECT_ROOT = Path(__file__).resolve().parents[2]
 DEFAULT_CONFIG_PATH = PROJECT_ROOT / "config" / "config.yaml"
 
 # Sections every other module expects to find.

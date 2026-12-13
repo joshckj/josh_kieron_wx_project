@@ -19,16 +19,12 @@ read from ``models.gradient_boosting`` in config.yaml, so nothing is
 hard-coded here.
 """
 
-import logging
 from typing import Any
 
 from sklearn.base import BaseEstimator
 from sklearn.ensemble import HistGradientBoostingClassifier
 
 from src.models.base_model import BaseModel
-
-# Writes status messages that show which file they came from.
-logger = logging.getLogger(__name__)
 
 
 class GradientBoostingModel(BaseModel):

@@ -4,9 +4,10 @@ import logging
 from pathlib import Path
 from typing import Optional, Union
 
+from src.utils.paths import LOGS_DIR
+
 LOG_FORMAT = "%(asctime)s | %(levelname)-7s | %(name)s | %(message)s"
-PROJECT_ROOT = Path(__file__).resolve().parents[2]
-DEFAULT_RUN_LOG_DIR = PROJECT_ROOT / "logs" / "runs"
+DEFAULT_RUN_LOG_DIR = LOGS_DIR / "runs"
 
 
 def setup_logging(
